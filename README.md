@@ -65,7 +65,7 @@ npx pnpm install
 
 ```bash
 cd backend
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --reload-dir app --port 8000
 ```
 
 启动后可访问：
@@ -82,6 +82,8 @@ npm run dev
 启动后访问：http://localhost:5173
 
 > 前端开发服务器已配置代理，`/api` 请求自动转发到后端 `localhost:8000`。
+
+> 如果虚拟环境创建在 `backend/.venv`，不要只使用 `--reload`，否则 uvicorn 可能会监听 `.venv/site-packages` 并因依赖文件变化反复重启。使用上面的 `--reload-dir app` 可将监听范围限制在后端应用代码目录。
 
 ## 使用流程
 
