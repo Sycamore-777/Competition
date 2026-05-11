@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Collapsible,
   CollapsibleContent,
@@ -12,8 +12,19 @@ interface EvidencePanelProps {
   evidenceMap: EvidenceItem[];
 }
 
+const getEvidenceKey = (item: EvidenceItem, idx: number) =>
+  `${item.field}-${idx}`;
+
 export function EvidencePanel({ evidenceMap }: EvidencePanelProps) {
   const [openAll, setOpenAll] = useState(false);
+  const [openFields, setOpenFields] = useState<Record<string, boolean>>({});
+
+  const allFieldsOpen = useMemo(
+    () =>
+      evidenceMap.length > 0 &&
+      evidenceMap.every((item, idx) => openFields[getEvidenceKey(item, idx)]),
+    [evidenceMap, openFields],
+  );
 
   if (!evidenceMap.length) {
     return (
@@ -29,29 +40,58 @@ export function EvidencePanel({ evidenceMap }: EvidencePanelProps) {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => setOpenAll(!openAll)}
+          onClick={() => {
+            const nextOpen = !allFieldsOpen;
+            setOpenAll(nextOpen);
+            setOpenFields(
+              evidenceMap.reduce<Record<string, boolean>>((acc, item, idx) => {
+                acc[getEvidenceKey(item, idx)] = nextOpen;
+                return acc;
+              }, {}),
+            );
+          }}
         >
-          {openAll ? "全部收起" : "全部展开"}
+          {allFieldsOpen ? "全部收起" : "全部展开"}
         </Button>
       </div>
       <div className="space-y-1">
-        {evidenceMap.map((item, idx) => (
-          <Collapsible key={`${item.field}-${idx}`} open={openAll}>
-            <CollapsibleTrigger className="flex w-full items-center gap-2 rounded-lg border p-3 text-left hover:bg-accent transition-colors">
-              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground [[data-state=open]>&]:hidden" />
-              <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground [[data-state=closed]>&]:hidden" />
-              <span className="text-sm font-medium">{item.field}</span>
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <div className="ml-9 mt-1 flex items-center gap-2 text-sm text-muted-foreground">
-                <FileText className="h-4 w-4 shrink-0" />
-                <span>
-                  来源: {item.source} | 第 {item.page} 页 | 第 {item.paragraph} 段
+        {evidenceMap.map((item, idx) => {
+          const itemKey = getEvidenceKey(item, idx);
+          const itemOpen = openFields[itemKey] ?? openAll;
+
+          return (
+            <Collapsible
+              key={itemKey}
+              open={itemOpen}
+              onOpenChange={(nextOpen) => {
+                setOpenFields((current) => ({
+                  ...current,
+                  [itemKey]: nextOpen,
+                }));
+              }}
+            >
+              <CollapsibleTrigger className="flex w-full items-center gap-3 rounded-lg border p-3 text-left hover:bg-accent transition-colors">
+                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground">
+                  {itemOpen ? (
+                    <ChevronDown className="h-4 w-4" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4" />
+                  )}
                 </span>
-              </div>
-            </CollapsibleContent>
-          </Collapsible>
-        ))}
+                <span className="text-sm font-medium">{item.field}</span>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <div className="ml-9 mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+                  <FileText className="h-4 w-4 shrink-0" />
+                  <span>
+                    来源: {item.source} | 第 {item.page} 页 | 第{" "}
+                    {item.paragraph} 段
+                  </span>
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+          );
+        })}
       </div>
     </div>
   );

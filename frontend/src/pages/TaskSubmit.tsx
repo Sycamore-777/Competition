@@ -89,7 +89,11 @@ export function TaskSubmit() {
             <Label>任务类型 *</Label>
             <Select value={taskType} onValueChange={setTaskType}>
               <SelectTrigger>
-                <SelectValue placeholder="请选择任务类型" />
+                <SelectValue placeholder="请选择任务类型">
+                  {(value) =>
+                    TASK_TYPE_OPTIONS.find((opt) => opt.value === value)?.label ?? "请选择任务类型"
+                  }
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {TASK_TYPE_OPTIONS.map((opt) => (
