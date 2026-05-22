@@ -9,3 +9,7 @@ logs/
 .DS_Store
 *.sqlite
 *.db
+external/cdm-app/models/
+external/cdm-app/uploads/
+external/cdm-app/magic_pdf_output/
+external/cdm-app/magic-pdf.json

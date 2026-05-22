@@ -1,4 +1,5 @@
 import { Check, Circle, Loader2, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { StepName, StepStatusInfo } from "@/types/task";
 import { STEP_LABELS, STEP_ORDER } from "@/constants";
 
@@ -33,11 +34,22 @@ const statusColor = (status: string) => {
 };
 
 export function StepTimeline({ stepStatuses }: StepTimelineProps) {
+  const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   return (
     <div className="space-y-0">
       {STEP_ORDER.map((step, idx) => {
         const info = stepStatuses[step] ?? { status: "wait" };
         const isLast = idx === STEP_ORDER.length - 1;
+        const runningSeconds =
+          info.status === "running" && info.started_at
+            ? Math.max(0, Math.floor((now - new Date(info.started_at).getTime()) / 1000))
+            : null;
         return (
           <div key={step} className="flex gap-4">
             <div className="flex flex-col items-center">
@@ -67,7 +79,9 @@ export function StepTimeline({ stepStatuses }: StepTimelineProps) {
                 <p className="mt-1 text-xs text-red-600">{info.error}</p>
               )}
               {info.status === "running" && (
-                <p className="mt-1 text-xs text-blue-600">正在执行...</p>
+                <p className="mt-1 text-xs text-blue-600">
+                  正在执行{runningSeconds != null ? `，已用 ${runningSeconds}s` : "..."}
+                </p>
               )}
             </div>
           </div>

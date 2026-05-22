@@ -85,6 +85,8 @@ class TaskResultResponse(BaseModel):
     evidence_map: list[EvidenceItem]
     report_path: str | None = None
     summary: dict[str, Any]
+    report_markdown: str | None = None
+    agent_trace_summary: dict[str, Any] | None = None
 
 
 class TaskRetryResponse(BaseModel):

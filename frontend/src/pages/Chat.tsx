@@ -6,7 +6,6 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue,
 } from "@/components/ui/select";
 import { useTaskStore } from "@/store/useTaskStore";
 import { TASK_TYPE_OPTIONS } from "@/constants";
@@ -17,13 +16,31 @@ import { toast } from "sonner";
 const FAKE_REPLY = "收到您的问题，我正在分析中。目前文字对话功能正在接入，稍后即可为您提供完整的智能问答服务。如需分析碰撞预警文档，请点击附件按钮上传文件。";
 
 const STEP_LABEL: Record<string, string> = {
+  context_loading: "上下文加载",
+  planning: "任务规划",
   document_parsing: "文档解析",
   field_extraction: "字段抽取",
   action_advisory: "处置建议",
+  report_generation: "报告生成",
   result_generation: "结果生成",
+  manual_review: "人工复核",
+  finalization: "结果回写",
 };
 
+const STEP_ORDER = [
+  "planning",
+  "context_loading",
+  "document_parsing",
+  "field_extraction",
+  "action_advisory",
+  "report_generation",
+  "result_generation",
+  "manual_review",
+  "finalization",
+];
+
 type MsgStatus = "streaming" | "done" | "error";
+const DEFAULT_TASK_TYPE = "collision_analysis";
 
 interface ChatMsg {
   id: string;
@@ -39,7 +56,7 @@ export function Chat() {
   const submitTask = useTaskStore((s) => s.submitTask);
 
   const [messages, setMessages] = useState<ChatMsg[]>([]);
-  const [taskType, setTaskType] = useState("");
+  const [taskType, setTaskType] = useState(DEFAULT_TASK_TYPE);
   const [file, setFile] = useState<File | null>(null);
   const [inputText, setInputText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -55,11 +72,6 @@ export function Chat() {
 
   // cleanup on unmount
   useEffect(() => () => esRef.current?.close(), []);
-
-  const appendLine = (id: string, line: string) =>
-    setMessages((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, lines: [...m.lines, line] } : m)),
-    );
 
   const finalize = (id: string, status: MsgStatus, taskId?: string) =>
     setMessages((prev) =>
@@ -181,10 +193,53 @@ export function Chat() {
     const es = new EventSource(`/orchestrator/tasks/${taskId}/stream`);
     esRef.current = es;
     let finished = false;
+    let activeStepTimer: ReturnType<typeof setInterval> | null = null;
+    let statusPollTimer: ReturnType<typeof setInterval> | null = null;
+    let activeStep: string | null = null;
+    const introLines: string[] = ["主 Agent 已启动，正在分析任务上下文"];
+    const stepLines = new Map<string, string>();
+    const toolLines = new Map<string, string>();
+    const tailLines: string[] = [];
+
+    const syncProgressLines = () => {
+      const orderedSteps = STEP_ORDER.flatMap((step) => {
+        const lines = [];
+        const stepLine = stepLines.get(step);
+        if (stepLine) lines.push(stepLine);
+        for (const [key, line] of toolLines.entries()) {
+          if (key.startsWith(`${step}:`)) lines.push(line);
+        }
+        return lines;
+      });
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === aiMsgId
+            ? { ...m, lines: [...introLines, ...orderedSteps, ...tailLines] }
+            : m,
+        ),
+      );
+    };
+
+    const startRunningStep = (step: string, tool?: string, startedAtRaw?: string | null) => {
+      const toolText = tool ? ` · ${tool}` : "";
+      const startedAt = startedAtRaw ? new Date(startedAtRaw).getTime() : Date.now();
+      activeStep = step;
+      if (activeStepTimer) clearInterval(activeStepTimer);
+      const render = () => {
+        const elapsed = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+        stepLines.set(step, `⏳ 正在执行：${STEP_LABEL[step] ?? step}${toolText}（已用 ${elapsed}s）`);
+        syncProgressLines();
+      };
+      render();
+      activeStepTimer = setInterval(render, 1000);
+    };
 
     const cleanup = (status: MsgStatus, tid?: string) => {
       if (finished) return;
       finished = true;
+      if (activeStepTimer) clearInterval(activeStepTimer);
+      if (statusPollTimer) clearInterval(statusPollTimer);
+      activeStep = null;
       finalize(aiMsgId, status, tid);
       es.close();
       esRef.current = null;
@@ -192,24 +247,61 @@ export function Chat() {
       if (status === "done") setFile(null);
     };
 
-    es.addEventListener("pipeline_started", () => {
-      appendLine(aiMsgId, "正在启动分析管道...");
+    es.addEventListener("pipeline_started", () => undefined);
+
+    es.addEventListener("agent_started", () => {
+      syncProgressLines();
+    });
+
+    es.addEventListener("plan_created", (e: MessageEvent) => {
+      const { steps } = JSON.parse(e.data);
+      introLines[1] = `模型已生成执行计划（${steps?.length ?? 0} 步）`;
+      syncProgressLines();
     });
 
     es.addEventListener("step_started", (e: MessageEvent) => {
-      const { step } = JSON.parse(e.data);
-      appendLine(aiMsgId, `⏳ 正在执行：${STEP_LABEL[step] ?? step}`);
+      const { step, tool, started_at } = JSON.parse(e.data);
+      startRunningStep(step, tool, started_at);
     });
 
     es.addEventListener("step_completed", (e: MessageEvent) => {
       const { step, duration } = JSON.parse(e.data);
+      if (activeStep === step && activeStepTimer) {
+        clearInterval(activeStepTimer);
+        activeStepTimer = null;
+        activeStep = null;
+      }
       const dur = duration != null ? `（${duration}s）` : "";
-      appendLine(aiMsgId, `✅ ${STEP_LABEL[step] ?? step}完成${dur}`);
+      stepLines.set(step, `✅ ${STEP_LABEL[step] ?? step}完成${dur}`);
+      syncProgressLines();
+    });
+
+    es.addEventListener("tool_call_started", (e: MessageEvent) => {
+      const { tool_name, step } = JSON.parse(e.data);
+      if (!step) return;
+      toolLines.set(`${step}:${tool_name}`, `Agent 正在调用工具：${tool_name}`);
+      syncProgressLines();
+    });
+
+    es.addEventListener("tool_call_completed", (e: MessageEvent) => {
+      const { tool_name, step, duration } = JSON.parse(e.data);
+      if (!step) return;
+      const dur = duration != null ? `，耗时 ${duration}s` : "";
+      toolLines.set(`${step}:${tool_name}`, `工具调用完成：${tool_name}${dur}`);
+      syncProgressLines();
+    });
+
+    es.addEventListener("manual_review_required", (e: MessageEvent) => {
+      const { reason } = JSON.parse(e.data);
+      tailLines.push(`字段缺失或置信度不足，已进入人工复核：${reason}`);
+      syncProgressLines();
+      cleanup("done", taskId);
     });
 
     es.addEventListener("done", (e: MessageEvent) => {
       const { total_elapsed } = JSON.parse(e.data);
-      appendLine(aiMsgId, `\n分析完成，总耗时 ${total_elapsed}s`);
+      tailLines.push(`\n任务完成，报告已生成，总耗时 ${total_elapsed}s`);
+      syncProgressLines();
       cleanup("done", taskId);
       waitForTaskReady(aiMsgId, taskId);
     });
@@ -220,17 +312,40 @@ export function Chat() {
       if ("data" in e) {
         // server sent an error event
         const { error } = JSON.parse((e as MessageEvent).data);
-        appendLine(aiMsgId, `❌ 处理失败：${error}`);
+        tailLines.push(`❌ 处理失败：${error}`);
+        syncProgressLines();
         cleanup("error");
       } else {
         // connection-level error
-        appendLine(aiMsgId, "❌ 连接中断");
+        tailLines.push("❌ 连接中断");
+        syncProgressLines();
         cleanup("error");
       }
     });
+
+    statusPollTimer = setInterval(async () => {
+      if (finished) return;
+      try {
+        const task = await taskApi.getStatus(taskId);
+        const currentStep = task.current_step;
+        if (!currentStep) return;
+        const info = task.step_statuses[currentStep];
+        if (info?.status !== "running") return;
+        if (activeStep === currentStep && activeStepTimer) return;
+        startRunningStep(
+          currentStep,
+          typeof info.metadata?.tool === "string" ? info.metadata.tool : undefined,
+          info.started_at,
+        );
+      } catch {
+        // SSE remains the primary stream; status polling is only a display fallback.
+      }
+    }, 1500);
   };
 
   const canSend = !busy && (inputText.trim().length > 0 || (!!file && !!taskType));
+  const selectedTaskTypeLabel =
+    TASK_TYPE_OPTIONS.find((opt) => opt.value === taskType)?.label ?? "碰撞预警分析";
 
   return (
     <div className="flex flex-col" style={{ height: "calc(100vh - 5.5rem)" }}>
@@ -317,9 +432,13 @@ export function Chat() {
         {/* file + task type pill — only shown when file is attached */}
         {file && (
           <div className="mb-2 flex items-center gap-2">
-            <Select value={taskType} onValueChange={setTaskType} disabled={busy}>
+            <Select
+              value={taskType}
+              onValueChange={(value) => setTaskType(value ?? DEFAULT_TASK_TYPE)}
+              disabled={busy}
+            >
               <SelectTrigger className="h-8 w-40 text-xs">
-                <SelectValue placeholder="选择任务类型" />
+                <span className="truncate">{selectedTaskTypeLabel}</span>
               </SelectTrigger>
               <SelectContent>
                 {TASK_TYPE_OPTIONS.map((opt) => (
@@ -333,7 +452,7 @@ export function Chat() {
               📎 {file.name}
               <button
                 className="ml-1 rounded-full hover:text-destructive"
-                onClick={() => { setFile(null); setTaskType(""); }}
+                onClick={() => { setFile(null); setTaskType(DEFAULT_TASK_TYPE); }}
               >
                 <X className="h-3 w-3" />
               </button>
@@ -357,7 +476,10 @@ export function Chat() {
             type="file"
             className="hidden"
             accept=".pdf,.docx,.html,.json"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            onChange={(e) => {
+              setFile(e.target.files?.[0] ?? null);
+              setTaskType((current) => current || DEFAULT_TASK_TYPE);
+            }}
           />
 
           <textarea

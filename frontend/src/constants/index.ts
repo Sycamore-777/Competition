@@ -1,17 +1,25 @@
 import type { StepName, TaskStatus, TaskType } from "@/types/task";
 
 export const STEP_LABELS: Record<StepName, string> = {
+  context_loading: "上下文加载",
+  planning: "任务规划",
   document_parsing: "文档解析",
   field_extraction: "字段抽取",
   action_advisory: "处置建议",
+  report_generation: "报告生成",
   result_generation: "结果生成",
+  manual_review: "人工复核",
+  finalization: "结果回写",
 };
 
 export const STEP_ORDER: StepName[] = [
+  "context_loading",
+  "planning",
   "document_parsing",
   "field_extraction",
   "action_advisory",
-  "result_generation",
+  "report_generation",
+  "finalization",
 ];
 
 export const TASK_TYPE_OPTIONS: { value: TaskType; label: string }[] = [

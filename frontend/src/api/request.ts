@@ -6,27 +6,44 @@ const request = axios.create({
   timeout: 30000,
 });
 
-request.interceptors.request.use((config) => {
+export const internalRequest = axios.create({
+  baseURL: "/internal",
+  timeout: 30000,
+});
+
+const attachApiKey = (config: any) => {
   const apiKey = localStorage.getItem("api_key") || "dev-api-key";
   config.headers["X-API-Key"] = apiKey;
   return config;
-});
+};
+
+request.interceptors.request.use(attachApiKey);
+internalRequest.interceptors.request.use(attachApiKey);
+
+const unwrapResponse = (response: any) => {
+  const data = response.data;
+  if (data.code !== 200 && data.code !== undefined) {
+    toast.error(data.message || "请求失败");
+    return Promise.reject(new Error(data.message));
+  }
+  return data;
+};
+
+const handleError = (error: any) => {
+  const msg =
+    error.response?.data?.detail || error.message || "网络异常";
+  toast.error(msg);
+  return Promise.reject(error);
+};
 
 request.interceptors.response.use(
-  (response) => {
-    const data = response.data;
-    if (data.code !== 200 && data.code !== undefined) {
-      toast.error(data.message || "请求失败");
-      return Promise.reject(new Error(data.message));
-    }
-    return data;
-  },
-  (error) => {
-    const msg =
-      error.response?.data?.detail || error.message || "网络异常";
-    toast.error(msg);
-    return Promise.reject(error);
-  },
+  unwrapResponse,
+  handleError,
+);
+
+internalRequest.interceptors.response.use(
+  unwrapResponse,
+  handleError,
 );
 
 export default request;

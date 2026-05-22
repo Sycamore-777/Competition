@@ -1,12 +1,14 @@
 import json
 from pathlib import Path
 from typing import Any
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
+from app.models.task import AgentPlan, AgentToolCall, ManualReviewRecord, TaskArtifact
 from app.schemas.common import APIResponse, TaskStatus
 from app.schemas.task import (
     TaskCreateResponse,
@@ -14,6 +16,9 @@ from app.schemas.task import (
     TaskResultResponse,
     TaskStatusResponse,
 )
+from app.agent.runner import start_agent_task
+from app.agent.report_builder import build_report
+from app.agent.tools import _cdm_clean_to_fields
 from app.services.pipeline_service import run_pipeline
 from app.services.task_service import (
     create_task,
@@ -24,6 +29,15 @@ from app.services.task_service import (
 from app.utils.logger import logger
 
 router = APIRouter()
+
+
+def _json_loads(raw: str | None, fallback: Any) -> Any:
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return fallback
 
 
 def _build_status_response(task: Any) -> TaskStatusResponse:
@@ -99,7 +113,10 @@ async def create_task_endpoint(
     task.input_files = json.dumps(input_files_meta)
     db.commit()
 
-    background_tasks.add_task(run_pipeline, task.id)
+    if settings.ORCHESTRATION_MODE == "agent":
+        start_agent_task(task.id)
+    else:
+        background_tasks.add_task(run_pipeline, task.id)
     logger.info("Task created: {}, type: {}", task.id, task_type)
 
     return APIResponse(
@@ -141,7 +158,166 @@ async def get_task_result(task_id: str, db: Session = Depends(get_db)):
             action_recommendation=result.get("action_recommendation", {}),
             evidence_map=result.get("evidence_map", []),
             report_path=result.get("report_path"),
-            summary=result.get("report_summary", {}),
+            summary=result.get("summary", result.get("report_summary", {})),
+            report_markdown=result.get("report_markdown"),
+            agent_trace_summary=result.get("agent_trace_summary"),
+        )
+    )
+
+
+@router.post("/tasks/{task_id}/manual-review/approve", response_model=APIResponse[TaskResultResponse])
+async def approve_manual_review(task_id: str, db: Session = Depends(get_db)):
+    task = get_task(db, task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task.status != TaskStatus.MANUAL_REVIEW:
+        raise HTTPException(status_code=400, detail=f"Task status is {task.status}, not manual_review")
+
+    artifacts = (
+        db.query(TaskArtifact)
+        .filter(TaskArtifact.task_id == task_id)
+        .order_by(TaskArtifact.created_at.asc())
+        .all()
+    )
+    artifact_by_type = {artifact.artifact_type: artifact for artifact in artifacts}
+    parsed_summary = _json_loads(
+        artifact_by_type.get("parsed_document").summary_json if artifact_by_type.get("parsed_document") else None,
+        {},
+    )
+    action_summary = _json_loads(
+        artifact_by_type.get("action_recommendation").summary_json if artifact_by_type.get("action_recommendation") else None,
+        {},
+    )
+
+    review = (
+        db.query(ManualReviewRecord)
+        .filter(ManualReviewRecord.task_id == task_id)
+        .order_by(ManualReviewRecord.created_at.desc())
+        .first()
+    )
+    review_detail = _json_loads(review.detail_json if review else None, {})
+    cdm_clean = review_detail.get("cdm_clean") or parsed_summary.get("cdm_clean") or {}
+    extracted_fields = _cdm_clean_to_fields(cdm_clean) if cdm_clean else []
+    recommendation = {
+        "recommendation_type": review_detail.get("recommendation_type")
+        or action_summary.get("recommendation_type")
+        or "manual_review",
+        "confidence": review_detail.get("confidence") or action_summary.get("confidence") or 0,
+        "reasoning": (
+            "人工复核已确认 CDM 校验差异可接受，继续生成报告。"
+            if review_detail
+            else "人工复核已确认，继续生成报告。"
+        ),
+        "matched_rules": [],
+        "multi_agent_eval": None,
+        "manual_review_required": False,
+        "manual_review_resolution": "approved",
+        "cdm_validation": review_detail.get("cdm_validation"),
+    }
+    plan = (
+        db.query(AgentPlan)
+        .filter(AgentPlan.task_id == task_id)
+        .order_by(AgentPlan.created_at.desc())
+        .first()
+    )
+    tool_call_ids = [
+        call.id
+        for call in db.query(AgentToolCall)
+        .filter(AgentToolCall.task_id == task_id)
+        .order_by(AgentToolCall.created_at.asc())
+        .all()
+    ]
+    approved_at = datetime.now(timezone.utc)
+    task_created_at = task.created_at
+    if task_created_at.tzinfo is None:
+        task_created_at = task_created_at.replace(tzinfo=timezone.utc)
+    total_time_seconds = max(0, (approved_at - task_created_at).total_seconds())
+
+    report = build_report(
+        task_id=task_id,
+        extracted_fields=extracted_fields,
+        action_recommendation=recommendation,
+        agent_trace={"plan_id": plan.id if plan else None, "tool_call_ids": tool_call_ids},
+        total_time_seconds=total_time_seconds,
+    )
+    report["agent_trace_summary"] = {
+        **(report.get("agent_trace_summary") or {}),
+        "manual_review": True,
+        "manual_review_resolution": "approved",
+    }
+    if report.get("report_path"):
+        Path(report["report_path"]).write_text(json.dumps(report, ensure_ascii=False, indent=2))
+
+    statuses = _json_loads(task.step_statuses, {})
+    now = approved_at.isoformat()
+    statuses["manual_review"] = {
+        "status": "completed",
+        "started_at": statuses.get("manual_review", {}).get("started_at"),
+        "finished_at": now,
+        "duration": 0,
+        "error": None,
+        "metadata": {"manual_review_resolution": "approved"},
+    }
+    statuses["report_generation"] = {
+        "status": "completed",
+        "started_at": now,
+        "finished_at": now,
+        "duration": 0,
+        "error": None,
+        "metadata": {"source": "manual_review_approve"},
+    }
+    statuses["result_generation"] = {
+        "status": "completed",
+        "started_at": now,
+        "finished_at": now,
+        "duration": 0,
+        "error": None,
+        "metadata": {"source": "manual_review_approve"},
+    }
+    statuses["finalization"] = {
+        "status": "completed",
+        "started_at": now,
+        "finished_at": now,
+        "duration": 0,
+        "error": None,
+        "metadata": {"manual_review_resolution": "approved"},
+    }
+    task.status = TaskStatus.COMPLETED
+    task.current_step = None
+    task.error_message = None
+    task.step_statuses = json.dumps(statuses, ensure_ascii=False)
+    task.result = json.dumps(report, ensure_ascii=False)
+
+    if review:
+        review.status = "approved"
+        review.resolution_json = json.dumps(
+            {"action": "generate_report", "report_path": report.get("report_path")},
+            ensure_ascii=False,
+        )
+        review.resolved_at = approved_at.replace(tzinfo=None)
+
+    db.add(
+        TaskArtifact(
+            task_id=task_id,
+            artifact_type="report",
+            name="Report",
+            ref=report.get("report_path"),
+            storage_path=report.get("report_path"),
+            summary_json=json.dumps(report.get("summary") or {}, ensure_ascii=False),
+        )
+    )
+    db.commit()
+
+    return APIResponse(
+        data=TaskResultResponse(
+            task_id=task.id,
+            extracted_fields=report.get("extracted_fields", []),
+            action_recommendation=report.get("action_recommendation", {}),
+            evidence_map=report.get("evidence_map", []),
+            report_path=report.get("report_path"),
+            summary=report.get("summary", {}),
+            report_markdown=report.get("report_markdown"),
+            agent_trace_summary=report.get("agent_trace_summary"),
         )
     )
 
@@ -159,7 +335,10 @@ async def retry_task(
         raise HTTPException(status_code=400, detail=f"Cannot retry task with status {task.status}")
 
     task = reset_task_for_retry(db, task_id)
-    background_tasks.add_task(run_pipeline, task_id)
+    if settings.ORCHESTRATION_MODE == "agent":
+        start_agent_task(task_id)
+    else:
+        background_tasks.add_task(run_pipeline, task_id)
     logger.info("Task retried: {}", task_id)
 
     return APIResponse(

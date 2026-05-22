@@ -5,8 +5,9 @@ import type {
   TaskResult,
   TaskRetryResponse,
   TaskSummary,
+  AgentState,
 } from "@/types/task";
-import request from "./request";
+import request, { internalRequest } from "./request";
 
 export const taskApi = {
   create: async (formData: FormData): Promise<TaskCreateResponse> => {
@@ -39,8 +40,22 @@ export const taskApi = {
     return res.data;
   },
 
+  approveManualReview: async (taskId: string): Promise<TaskResult> => {
+    const res = await request.post<unknown, APIResponse<TaskResult>>(
+      `/tasks/${taskId}/manual-review/approve`,
+    );
+    return res.data;
+  },
+
   list: async (): Promise<TaskSummary[]> => {
     const res = await request.get<unknown, APIResponse<TaskSummary[]>>("/tasks");
+    return res.data;
+  },
+
+  getAgentState: async (taskId: string): Promise<AgentState> => {
+    const res = await internalRequest.get<unknown, APIResponse<AgentState>>(
+      `/tasks/${taskId}/agent-state`,
+    );
     return res.data;
   },
 };

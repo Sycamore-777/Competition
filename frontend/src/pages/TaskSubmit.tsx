@@ -17,7 +17,7 @@ import { FileUploader } from "@/components/FileUploader";
 import { useTaskStore } from "@/store/useTaskStore";
 import { TASK_TYPE_OPTIONS } from "@/constants";
 import { toast } from "sonner";
-import { ChevronDown, Send, RotateCcw, Settings2 } from "lucide-react";
+import { ChevronDown, Loader2, Send, RotateCcw, Settings2 } from "lucide-react";
 
 export function TaskSubmit() {
   const navigate = useNavigate();
@@ -33,12 +33,14 @@ export function TaskSubmit() {
   const [timeout, setTimeout_] = useState(600);
   const [precision, setPrecision] = useState<"standard" | "high">("standard");
   const [submitting, setSubmitting] = useState(false);
+  const [submitHint, setSubmitHint] = useState("");
 
   const canSubmit = taskType && (inputMode === "file" ? files.length > 0 : url.trim());
 
   const handleSubmit = async () => {
     if (!canSubmit) return;
     setSubmitting(true);
+    setSubmitHint("正在上传文件并创建分析任务...");
     try {
       const formData = new FormData();
       formData.append("task_type", taskType);
@@ -52,9 +54,11 @@ export function TaskSubmit() {
         JSON.stringify({ auto_retry: autoRetry, max_retries: maxRetries, timeout, precision }),
       );
       const taskId = await submitTask(formData);
+      setSubmitHint("任务已创建，正在进入状态监控...");
       toast.success("任务已提交");
       navigate(`/monitor/${taskId}`);
     } catch {
+      setSubmitHint("");
       toast.error("提交失败，请重试");
     } finally {
       setSubmitting(false);
@@ -69,6 +73,7 @@ export function TaskSubmit() {
     setMaxRetries(3);
     setTimeout_(600);
     setPrecision("standard");
+    setSubmitHint("");
   };
 
   return (
@@ -87,7 +92,7 @@ export function TaskSubmit() {
         <CardContent className="space-y-6">
           <div className="space-y-2">
             <Label>任务类型 *</Label>
-            <Select value={taskType} onValueChange={setTaskType}>
+            <Select value={taskType} onValueChange={(value) => setTaskType(value ?? "")}>
               <SelectTrigger>
                 <SelectValue placeholder="请选择任务类型">
                   {(value) =>
@@ -235,6 +240,12 @@ export function TaskSubmit() {
           {submitting ? "提交中..." : "提交任务"}
         </Button>
       </div>
+      {submitting && (
+        <div className="flex items-center justify-end gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin text-primary" />
+          {submitHint || "正在提交任务..."}
+        </div>
+      )}
     </div>
   );
 }
