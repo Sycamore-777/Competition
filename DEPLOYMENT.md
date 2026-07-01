@@ -6,7 +6,7 @@
 
 | 服务 | 端口 | 作用 |
 |------|------|------|
-| 主后端 | `8000` | 任务创建、状态查询、结果查询、内部工具接口 |
+| 主后端 | `9000` | 任务创建、状态查询、结果查询、内部工具接口 |
 | Agent 编排服务 | `8001` | 主 Agent 规划、步骤状态推送、运行日志 |
 | CDM 解析服务 | `8002` | PDF 上传、CDM 字段抽取、CDM 校验 |
 | 处置建议插件 | `8003` | 碰撞处置建议生成 |
@@ -16,7 +16,7 @@
 
 - Python `3.11+`
 - Node.js `18+`
-- pnpm 或 npm
+- npm
 - Git
 - 可访问大模型 API
 - 可访问 Hugging Face 下载 CDM/MinerU 模型
@@ -30,21 +30,20 @@ CDM 解析服务依赖 MinerU/PDF 解析能力，模型目录约 `2GB+`，首次
 ```bash
 cd backend
 python -m venv .venv
-.venv/bin/pip install --upgrade pip
-.venv/bin/pip install -r requirements.txt
+uv pip install --python .venv/Scripts/python.exe -r requirements.txt
 ```
 
 安装 CDM 服务依赖。为了本地部署简单，可以先复用 `backend/.venv`：
 
 ```bash
 cd ../external/cdm-app
-../../backend/.venv/bin/pip install -r requirements.txt
+uv pip install --python ../../backend/.venv/Scripts/python.exe -r requirements.txt
 ```
 
 如果要启用完整 MinerU 解析能力，建议额外安装：
 
 ```bash
-../../backend/.venv/bin/pip install "magic-pdf[full]" openai huggingface_hub
+uv pip install --python ../../backend/.venv/Scripts/python.exe "magic-pdf[full]" huggingface_hub
 ```
 
 如果本机安装 `magic-pdf[full]` 比较慢，可以先只装 `PyMuPDF` 跑 fallback 文本解析，但图片型 PDF 和复杂版式效果会弱很多。
@@ -55,12 +54,6 @@ cd ../external/cdm-app
 
 ```bash
 cd frontend
-pnpm install
-```
-
-如果不用 pnpm，也可以使用：
-
-```bash
 npm install
 ```
 
@@ -173,29 +166,25 @@ PY
 cp backend/.env.example backend/.env
 ```
 
-编辑 `backend/.env`。推荐配置如下，真实 key 请填在本地 `.env`，不要提交到 Git：
+编辑 `backend/.env`。推荐配置如下，真实 key 请填在本地 `.env`，不要提交到 Git。
+当前项目统一使用一套 OpenAI-compatible 大模型配置：`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`。
 
 ```dotenv
 PROJECT_NAME=Collision Warning Document Analysis Agent
 API_KEY=dev-api-key
+CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 ORCHESTRATION_MODE=agent
 
-# 主 Agent：豆包 / 火山方舟
-LLM_PROVIDER=doubao
-LLM_BASE_URL=https://ark.cn-beijing.volces.com/api/v3
-LLM_API_KEY_ENV=ARK_API_KEY
-LLM_MODEL=ep-xxxxxxxxxxxxxxxx
-LLM_API_STYLE=chat_completions
-LLM_REASONING_EFFORT=minimal
-LLM_MAX_TOKENS=800
-LLM_TIMEOUT_SECONDS=120
-LLM_PLAN_REQUIRED=false
-ARK_API_KEY=你的豆包或火山方舟 API Key
-
-# 外部工具：硅基流动 OpenAI-compatible API
-OPENAI_API_KEY=你的硅基流动 API Key
+# 统一大模型配置：OpenAI-compatible API
+OPENAI_API_KEY=你的 OpenAI-compatible API Key
 OPENAI_BASE_URL=https://api.siliconflow.cn/v1
-OPENAI_MODEL=deepseek-ai/DeepSeek-V4-Flash
+OPENAI_MODEL=Qwen/Qwen3-8B
+
+# 主 Agent 规划参数，provider/key/model 统一走 OPENAI_*。
+OPENAI_REASONING_EFFORT=
+OPENAI_MAX_TOKENS=800
+OPENAI_TIMEOUT_SECONDS=120
+AGENT_PLAN_REQUIRED=false
 
 # 工具服务地址
 CDM_APP_BASE_URL=http://127.0.0.1:8002
@@ -209,32 +198,52 @@ DISPOSAL_PLUGIN_TIMEOUT_SECONDS=300
 
 说明：
 
-- 主 Agent 使用 `LLM_*` 和 `ARK_API_KEY`。
+- 主 Agent 直接读取 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`。
 - 处置建议插件读取 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`。
-- CDM 服务有自己的 `CDM_LLM_*` 环境变量，启动 CDM 服务时单独传入。
+- CDM 服务读取同一个 `OPENAI_API_KEY`；如需单独调整模型或端点，只覆盖 `CDM_LLM_MODEL`、`CDM_LLM_BASE_URL`。
 
 ## 7. 启动服务
 
 建议开 5 个终端，分别启动。
 
-### 7.1 主后端 `8000`
+Windows 本地开发推荐直接运行脚本。脚本会读取 `backend/.env`，并启动主后端、编排服务、CDM 服务、处置插件和前端：
+
+```powershell
+.\scripts\start-dev.ps1
+```
+
+只检查启动命令、不真正启动服务：
+
+```powershell
+.\scripts\start-dev.ps1 -DryRun
+```
+
+如果 PowerShell 执行策略阻止脚本：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start-dev.ps1
+```
+
+下面的命令用于需要单独启动某个服务时排查问题。
+
+### 7.1 主后端 `9000`
 
 ```bash
 cd backend
-.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir app
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 9000 --reload --reload-dir app
 ```
 
 健康检查：
 
 ```bash
-curl http://127.0.0.1:8000/health
+curl http://127.0.0.1:9000/health
 ```
 
 ### 7.2 Agent 编排服务 `8001`
 
 ```bash
 cd backend
-INTERNAL_API_BASE_URL=http://127.0.0.1:8000 \
+INTERNAL_API_BASE_URL=http://127.0.0.1:9000 \
 .venv/bin/uvicorn app.orchestrator.api:app --host 127.0.0.1 --port 8001 --reload --reload-dir app
 ```
 
@@ -248,11 +257,6 @@ curl http://127.0.0.1:8001/orchestrator/health
 
 ```bash
 cd external/cdm-app
-MAGIC_PDF_CONFIG_PATH="$(pwd)/magic-pdf.json" \
-CDM_LLM_MODEL=deepseek-ai/DeepSeek-V4-Flash \
-CDM_LLM_API_KEY=你的硅基流动 API Key \
-CDM_LLM_BASE_URL=https://api.siliconflow.cn/v1 \
-CDM_LLM_MAX_TOKENS=8192 \
 ../../backend/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8002 --reload
 ```
 
@@ -266,9 +270,6 @@ curl http://127.0.0.1:8002/health
 
 ```bash
 cd external
-OPENAI_API_KEY=你的硅基流动 API Key \
-OPENAI_BASE_URL=https://api.siliconflow.cn/v1 \
-OPENAI_MODEL=deepseek-ai/DeepSeek-V4-Flash \
 ../backend/.venv/bin/uvicorn collision_agent_with_physics:app --host 127.0.0.1 --port 8003
 ```
 
@@ -276,7 +277,7 @@ OPENAI_MODEL=deepseek-ai/DeepSeek-V4-Flash \
 
 ```bash
 cd frontend
-pnpm dev --host 127.0.0.1 --port 5173
+npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
 访问：
@@ -287,8 +288,8 @@ http://127.0.0.1:5173
 
 前端开发服务已经代理：
 
-- `/api` -> `http://localhost:8000`
-- `/internal` -> `http://localhost:8000`
+- `/api` -> `http://localhost:9000`
+- `/internal` -> `http://localhost:9000`
 - `/orchestrator` -> `http://localhost:8001`
 
 ## 8. 一组完整启动命令
@@ -299,14 +300,14 @@ http://127.0.0.1:5173
 
 ```bash
 cd /ABSOLUTE/PATH/TO/minerU/backend
-.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir app
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 9000 --reload --reload-dir app
 ```
 
 终端 2：
 
 ```bash
 cd /ABSOLUTE/PATH/TO/minerU/backend
-INTERNAL_API_BASE_URL=http://127.0.0.1:8000 \
+INTERNAL_API_BASE_URL=http://127.0.0.1:9000 \
 .venv/bin/uvicorn app.orchestrator.api:app --host 127.0.0.1 --port 8001 --reload --reload-dir app
 ```
 
@@ -314,11 +315,6 @@ INTERNAL_API_BASE_URL=http://127.0.0.1:8000 \
 
 ```bash
 cd /ABSOLUTE/PATH/TO/minerU/external/cdm-app
-MAGIC_PDF_CONFIG_PATH="$(pwd)/magic-pdf.json" \
-CDM_LLM_MODEL=deepseek-ai/DeepSeek-V4-Flash \
-CDM_LLM_API_KEY=你的硅基流动 API Key \
-CDM_LLM_BASE_URL=https://api.siliconflow.cn/v1 \
-CDM_LLM_MAX_TOKENS=8192 \
 ../../backend/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8002 --reload
 ```
 
@@ -326,9 +322,6 @@ CDM_LLM_MAX_TOKENS=8192 \
 
 ```bash
 cd /ABSOLUTE/PATH/TO/minerU/external
-OPENAI_API_KEY=你的硅基流动 API Key \
-OPENAI_BASE_URL=https://api.siliconflow.cn/v1 \
-OPENAI_MODEL=deepseek-ai/DeepSeek-V4-Flash \
 ../backend/.venv/bin/uvicorn collision_agent_with_physics:app --host 127.0.0.1 --port 8003
 ```
 
@@ -336,7 +329,7 @@ OPENAI_MODEL=deepseek-ai/DeepSeek-V4-Flash \
 
 ```bash
 cd /ABSOLUTE/PATH/TO/minerU/frontend
-pnpm dev --host 127.0.0.1 --port 5173
+npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
 ## 9. 端到端验证
@@ -403,7 +396,7 @@ DISPOSAL_PLUGIN_TIMEOUT_SECONDS=300
 macOS/Linux 可查看端口：
 
 ```bash
-lsof -nP -iTCP:8000 -sTCP:LISTEN
+lsof -nP -iTCP:9000 -sTCP:LISTEN
 lsof -nP -iTCP:8001 -sTCP:LISTEN
 lsof -nP -iTCP:8002 -sTCP:LISTEN
 lsof -nP -iTCP:8003 -sTCP:LISTEN
@@ -431,7 +424,7 @@ kill <PID>
 ```dotenv
 CDM_APP_BASE_URL=http://cdm-app:8002
 DISPOSAL_PLUGIN_BASE_URL=http://disposal-plugin:8003
-INTERNAL_API_BASE_URL=http://backend:8000
+INTERNAL_API_BASE_URL=http://backend:9000
 ```
 
 需要挂载的目录：
@@ -447,6 +440,6 @@ INTERNAL_API_BASE_URL=http://backend:8000
 
 - 不要把 API Key 写进镜像，用 `.env` 或 Docker secrets。
 - 不要把 2GB+ 模型提交到 Git。
-- 如果并发任务增加，SQLite 换 PostgreSQL。
+- 当前项目按 SQLite 部署；如果并发任务明显增加，再单独评估是否迁移数据库。
 - Nginx 反代需要调高超时，避免 CDM/处置建议长耗时请求被提前断开。
 - 给处置建议插件补 `/health` 后再加 Compose healthcheck。

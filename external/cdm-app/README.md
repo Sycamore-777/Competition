@@ -177,14 +177,14 @@ models/
 | 字段 | 说明 |
 |------|------|
 | `model` | 模型名，可以是任意 OpenAI 兼容模型 |
-| `api_key` | API Key，填 DeepSeek/OpenAI 等的 key |
+| `api_key` | API Key，默认建议留空，通过环境变量统一传入 |
 | `base_url` | API 端点地址 |
 | `temperature` | 采样温度，0.0 = 确定性输出 |
 | `max_tokens` | 最大输出 token 数 |
 
 > **不需要 LLM 也能正常工作**：不填 `api_key` 时自动回退到正则引擎。
 >
-> **环境变量覆盖**：`CDM_LLM_MODEL`、`CDM_LLM_API_KEY`、`CDM_LLM_BASE_URL` 等环境变量会覆盖配置文件中的值（K8s/Docker 部署时方便）。
+> **统一大模型配置**：默认复用 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`。CDM 服务只在需要单独模型或端点时使用 `CDM_LLM_MODEL`、`CDM_LLM_BASE_URL` 覆盖，API Key 仍统一使用 `OPENAI_API_KEY`。
 
 ## 启动服务
 
@@ -474,7 +474,7 @@ CMD ["python", "main.py"]
 ```bash
 docker build -t cdm-parser .
 docker run -d -p 8000:8000 \
-  -e CDM_LLM_API_KEY=sk-xxxx \
+  --env-file ../../backend/.env \
   -v $(pwd)/magic-pdf.json:/root/magic-pdf.json \
   -v $(pwd)/models:/app/models \
   cdm-parser

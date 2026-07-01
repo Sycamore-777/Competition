@@ -10,7 +10,7 @@
 
 ```
 ┌───────────────────────────────────────────────────┐
-│  :8000  app.main:app      老 FastAPI              │
+│  :9000  app.main:app      老 FastAPI              │
 │   ├── /api/v1/tasks        前端原有入口           │
 │   └── /internal/*          解析/抽取/建议/报告    │  ←─┐
 └───────────────────────────────────────────────────┘    │ httpx
@@ -66,7 +66,7 @@ pip install -r requirements.txt
 
 ```bash
 cd backend
-uvicorn app.main:app --reload --reload-dir app --port 8000
+uvicorn app.main:app --reload --reload-dir app --port 9000
 ```
 
 ### 2. 终端 B：启 orchestrator
@@ -115,7 +115,7 @@ curl http://127.0.0.1:8001/orchestrator/tasks/demo-001/state | python -m json.to
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `INTERNAL_API_BASE_URL` | `http://127.0.0.1:8000` | orchestrator 节点调哪个 backend |
+| `INTERNAL_API_BASE_URL` | `http://127.0.0.1:9000` | orchestrator 节点调哪个 backend |
 | `INTERNAL_API_TIMEOUT` | `10`（秒） | 单次 HTTP 超时 |
 | `FAIL_ONCE` | `false` | 开启后每个节点首次调用强制抛 500，用于人肉验证重试路径 |
 

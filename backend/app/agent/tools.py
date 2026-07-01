@@ -1,14 +1,28 @@
 from __future__ import annotations
 
+import re
+import json
 from typing import Any
+from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from app.agent.prompts import CDM_EXTRACTION_SYSTEM_PROMPT, CDM_EXTRACTION_USER_PROMPT
 from app.agent.policy import FIELD_ALIASES
 from app.agent.report_builder import build_report
 from app.agent.tool_client import ToolClient
+from app.config import settings
 from app.models.task import Task
-from app.utils.mock_data import MOCK_ACTION_RECOMMENDATION, MOCK_EXTRACTED_FIELDS, MOCK_PARSED_DOCUMENT
+from app.utils.mock_data import MOCK_PARSED_DOCUMENT
+
+
+PLUGIN_STATUS_LABELS = {
+    "completed": "已完成",
+    "timeout": "调用超时",
+    "unavailable": "不可用",
+    "failed": "调用失败",
+    "not_used": "未启用",
+}
 
 
 class AgentTools:
@@ -36,6 +50,9 @@ class AgentTools:
         cdm_result = await self._try_cdm_app_parse(input_files)
         if cdm_result:
             cdm_clean = cdm_result.get("cdm_clean") or {}
+            tle_sets = _extract_tles_from_input_files(input_files)
+            if tle_sets:
+                cdm_clean["tle_sets"] = tle_sets
             return {
                 "doc_id": cdm_result.get("cdm_app_task_id") or cdm_result.get("task_id"),
                 "pages": None,
@@ -51,6 +68,9 @@ class AgentTools:
                 "cdm_app_task_id": cdm_result.get("cdm_app_task_id"),
                 "llm_usage": cdm_result.get("llm_usage"),
             }
+        text_result = _try_parse_text_inputs(task_id, input_files)
+        if text_result:
+            return text_result
         try:
             data = await self.client.post(
                 "/parser/parse",
@@ -107,7 +127,18 @@ class AgentTools:
                 },
             )
         except Exception:
-            data = MOCK_EXTRACTED_FIELDS
+            return {
+                "fields": [],
+                "missing_fields": [
+                    "primary_object",
+                    "secondary_object",
+                    "tca",
+                    "miss_distance",
+                    "collision_probability",
+                ],
+                "overall_confidence": 0.0,
+                "warnings": ["字段抽取服务不可用，未使用示例数据回填。"],
+            }
         fields = data.get("fields", data) if isinstance(data, dict) else data
         normalized_fields = [_normalize_field(field) for field in fields]
         present = {FIELD_ALIASES.get(field.get("name"), field.get("name")) for field in normalized_fields}
@@ -123,51 +154,70 @@ class AgentTools:
         }
 
     async def recommend_action(self, task_id: str, context: dict[str, Any]) -> dict[str, Any]:
-        fields = context.get("extracted_fields", {}).get("fields", [])
         cdm_clean = context.get("extracted_fields", {}).get("cdm_clean") or context.get("parsed_document", {}).get("cdm_clean")
+        fields = _fields_with_cdm_clean_fallback(context.get("extracted_fields", {}).get("fields", []), cdm_clean)
         validation = await self.client.validate_cdm(cdm_clean or {})
         field_map = _field_map(fields)
-        plugin_payload = {
-            "conjunction_id": field_map.get("事件编号") or f"EVT-{task_id[:8]}",
-            "primary_norad_id": field_map.get("primary_norad_id") or "43210",
-            "secondary_norad_id": field_map.get("secondary_norad_id") or "30671",
-            "tca_utc": field_map.get("最近接近时间") or field_map.get("tca") or "2026-04-23T11:45:00Z",
-            "miss_distance": field_map.get("最小距离") or field_map.get("miss_distance"),
-            "collision_probability": field_map.get("碰撞概率") or field_map.get("collision_probability"),
-        }
-        plugin_data = await self.client.plugin_disposal(task_id, plugin_payload)
-        try:
-            data = await self.client.post(
-                "/validator/action",
-                task_id,
-                {
-                    "fields": fields,
-                    "strategy_config": context.get("task_context", {}).get("strategy_config", {}),
-                    "task_constraints": {},
-                },
-            )
-        except Exception:
-            data = dict(MOCK_ACTION_RECOMMENDATION)
-        recommendation = {**MOCK_ACTION_RECOMMENDATION, **data}
+        distance_item = _field_item(fields, "最小距离")
+        # A5: 不再使用伪造默认数据. 关键字段缺失时跳过物理校验插件, 仅用规则生成建议.
+        conjunction_id = field_map.get("事件编号") or field_map.get("交会事件编号") or f"EVT-{task_id[:8]}"
+        primary_norad = field_map.get("主目标 NORAD") or field_map.get("primary_norad_id")
+        secondary_norad = field_map.get("副目标 NORAD") or field_map.get("secondary_norad_id")
+        tca_utc = field_map.get("最近接近时间") or field_map.get("tca")
+        miss_distance = field_map.get("最小距离") or field_map.get("miss_distance")
+        collision_probability = field_map.get("碰撞概率") or field_map.get("collision_probability")
+        plugin_skipped_reason: str | None = None
+        plugin_data: dict[str, Any] | None = None
+        if not (primary_norad and secondary_norad and tca_utc):
+            plugin_skipped_reason = "缺少 NORAD 编号或 TCA, 跳过物理校验插件, 请补充相关字段后重新分析"
+        else:
+            plugin_payload = {
+                "conjunction_id": conjunction_id,
+                "primary_norad_id": primary_norad,
+                "secondary_norad_id": secondary_norad,
+                "tca_utc": tca_utc,
+                "miss_distance": miss_distance,
+                "miss_distance_unit": distance_item.get("unit") if distance_item else "m",
+                "collision_probability": collision_probability,
+            }
+            if cdm_clean and cdm_clean.get("tle_sets"):
+                plugin_payload["tles"] = cdm_clean.get("tle_sets")
+            plugin_data = await self.client.plugin_disposal(task_id, plugin_payload)
+        # 直接使用本地规则推荐 (外部 validator 调用相同的 _rule_based_recommendation, 无附加价值, 且存在 payload 封装不匹配问题)
+        recommendation = _rule_based_recommendation(fields)
         if validation:
             recommendation["cdm_validation"] = validation
             if not validation.get("valid"):
-                recommendation["manual_review_required"] = True
-                recommendation["manual_review_reason"] = "CDM 字段校验未通过"
                 recommendation["reasoning"] = (
                     f"{recommendation.get('reasoning', '')} CDM 校验发现 "
-                    f"{len(validation.get('error_list') or [])} 个问题。"
+                    f"{len(validation.get('error_list') or [])} 个问题，已在报告中标注，任务继续完成。"
                 )
-        if plugin_data and plugin_data.get("analysis_report"):
+        if plugin_skipped_reason:
+            recommendation["plugin_status"] = "skipped"
+            recommendation["plugin_status_label"] = _plugin_status_label("skipped")
+            recommendation["plugin_error"] = plugin_skipped_reason
+            recommendation["reasoning"] = (
+                f"{recommendation.get('reasoning', '')} {plugin_skipped_reason}。"
+            )
+        elif plugin_data and plugin_data.get("analysis_report"):
             recommendation["plugin_analysis_report"] = plugin_data["analysis_report"]
             recommendation["plugin_llm_usage"] = plugin_data.get("llm_usage") or []
+            recommendation["plugin_status"] = "completed"
+            recommendation["plugin_status_label"] = _plugin_status_label("completed")
+            recommendation["plugin_physics_check"] = plugin_data.get("physics_check")
+            recommendation["plugin_final_suggestion"] = plugin_data.get("final_suggestion")
+            recommendation["plugin_commander_summary"] = plugin_data.get("commander_summary")
+            recommendation["plugin_llm_error"] = plugin_data.get("llm_error")
+            recommendation = _reconcile_plugin_physics(recommendation)
             recommendation["reasoning"] = f"{recommendation.get('reasoning', '')} 已结合物理校验插件输出。"
         if plugin_data and plugin_data.get("_plugin_status") and plugin_data.get("_plugin_status") != "completed":
             recommendation["plugin_status"] = plugin_data.get("_plugin_status")
             recommendation["plugin_error"] = plugin_data.get("_plugin_error")
+            recommendation["plugin_status_label"] = _plugin_status_label(plugin_data.get("_plugin_status"))
             recommendation["reasoning"] = (
                 f"{recommendation.get('reasoning', '')} 物理校验插件"
-                f"{plugin_data.get('_plugin_status')}，已使用规则/校验结果继续生成处置建议。"
+                f"{recommendation['plugin_status_label']}，{_plugin_error_hint(plugin_data.get('_plugin_error'))}"
+                "已使用规则/校验结果继续生成处置建议。"
             )
         return recommendation
 
@@ -207,6 +257,458 @@ def _field_map(fields: list[dict[str, Any]]) -> dict[str, Any]:
     return {str(field.get("name")): field.get("value") for field in fields}
 
 
+def _field_item(fields: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
+    target = FIELD_ALIASES.get(name, name)
+    for field in fields:
+        field_name = str(field.get("name"))
+        if field_name == name or FIELD_ALIASES.get(field_name, field_name) == target:
+            return field
+    return None
+
+
+def _as_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip().replace(",", "")
+    text = text.replace("×10⁻³", "e-3").replace("×10^-3", "e-3")
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _distance_to_meters(value: Any, unit: str | None = None) -> float | None:
+    number = _as_float(value)
+    if number is None:
+        return None
+    normalized_unit = (unit or "").strip().lower()
+    if normalized_unit in {"km", "公里"}:
+        return number * 1000
+    return number
+
+
+def _format_probability(value: float | None) -> str:
+    if value is None:
+        return "未知"
+    return f"{value:.2e}"
+
+
+def _format_distance(value_m: float | None) -> str:
+    if value_m is None:
+        return "未知"
+    if value_m >= 1000:
+        return f"{value_m / 1000:.3g} km"
+    number = f"{value_m:.1f}".rstrip("0").rstrip(".")
+    return f"{number} m"
+
+
+def _try_parse_text_inputs(task_id: str, input_files: list[dict[str, Any]]) -> dict[str, Any] | None:
+    text_chunks: list[tuple[str, str]] = []
+    for item in input_files:
+        loaded = _read_text_input_file(item)
+        if loaded:
+            text_chunks.append(loaded)
+
+    if not text_chunks:
+        return None
+
+    source = " + ".join(source for source, _text in text_chunks)
+    text = "\n\n".join(chunk for _source, chunk in text_chunks)
+    cdm_clean = _extract_cdm_from_text(text, source=source)
+    return {
+        "doc_id": f"text-{task_id}",
+        "pages": 1,
+        "parsed_document_ref": f"text-{task_id}",
+        "summary": {
+            "source": "text-input",
+            "field_count": len([key for key in cdm_clean if not key.startswith("_")]),
+            "extractor_source": "text-pattern",
+        },
+        "warnings": [] if cdm_clean else ["文本中未识别到 CDM 关键字段。"],
+        "cdm_clean": cdm_clean,
+        "raw_text": text,
+    }
+
+
+def _extract_cdm_from_text(text: str, *, source: str = "text-input") -> dict[str, Any]:
+    regex_cdm = _extract_cdm_from_text_regex(text, source=source)
+    llm_cdm = _extract_cdm_with_llm(text)
+    if not llm_cdm:
+        return regex_cdm
+
+    cdm = {
+        key: value
+        for key, value in llm_cdm.items()
+        if value not in (None, "")
+    }
+    cdm["_evidence_source"] = source
+    cdm["_extractor_source"] = "llm"
+    for key, value in regex_cdm.items():
+        if key == "tle_sets" or key.startswith("_"):
+            cdm.setdefault(key, value)
+        elif cdm.get(key) in (None, "") and value not in (None, ""):
+            cdm[key] = value
+    return cdm
+
+
+def _extract_cdm_from_text_regex(text: str, *, source: str = "text-input") -> dict[str, Any]:
+    compact = _compact_cdm_text(text)
+    dense = _dense_cdm_text(compact)
+    cdm: dict[str, Any] = {
+        "_evidence_source": source,
+        "_extractor_source": "regex",
+    }
+
+    message_id = _first_match(compact, r"\b(CDM-\d{8}-\d+)\b")
+    if message_id:
+        cdm["message_id"] = message_id
+    conjunction_id = _first_match(compact, r"\b(CONJ-\d{8}-\d+)\b")
+    if conjunction_id:
+        cdm["conjunction_id"] = conjunction_id
+
+    quoted_pair = re.search(r"空间碎片[“\"]([^”\"]+)[”\"]与(?:测试)?卫星[“\"]([^”\"]+)[”\"]", dense)
+    if quoted_pair:
+        cdm["primary_object_name"] = quoted_pair.group(1)
+        cdm["secondary_object_name"] = quoted_pair.group(2)
+
+    norad_pairs = re.findall(
+        r"NORAD编号为(\d+)的(?:空间碎片|碎片|测试卫星|卫星|目标)?([A-Z][A-Z0-9-]+)",
+        dense,
+    )
+    if norad_pairs:
+        cdm["primary_norad_id"] = norad_pairs[0][0]
+        cdm.setdefault("primary_object_name", norad_pairs[0][1])
+    if len(norad_pairs) >= 2:
+        cdm["secondary_norad_id"] = norad_pairs[1][0]
+        cdm.setdefault("secondary_object_name", norad_pairs[1][1])
+
+    tca = _parse_chinese_utc_time(dense)
+    if tca:
+        cdm["tca_utc"] = tca
+
+    distance_match = re.search(r"(?:最近距离|最近接近距离|最小距离)[^0-9]*(\d+(?:\.\d+)?)(米|m|km|公里)", dense, re.I)
+    if distance_match:
+        value = float(distance_match.group(1))
+        unit = distance_match.group(2).lower()
+        cdm["miss_distance_m"] = round(value * 1000, 3) if unit in {"km", "公里"} else value
+
+    speed_match = re.search(r"相对速度[^0-9]*(\d+(?:\.\d+)?)(?:米/秒|m/s)", dense, re.I)
+    if speed_match:
+        cdm["relative_speed_mps"] = float(speed_match.group(1))
+
+    probability = _first_match(dense, r"碰撞概率[^0-9]*(\d+(?:\.\d+)?(?:e[+-]?\d+)?)")
+    if probability:
+        cdm["collision_probability"] = float(probability)
+
+    reference_frame = _first_match(dense, r"采用([A-Z0-9/_-]+)相对?坐标?参考系")
+    if not reference_frame:
+        reference_frame = _first_match(dense, r"参考系[^A-Z0-9]*([A-Z0-9/_-]+)")
+    if reference_frame:
+        cdm["reference_frame"] = reference_frame
+
+    if "协方差" in dense:
+        cdm["covariance_present"] = "不包含协方差" not in dense and "无协方差" not in dense
+
+    tle_sets = _extract_tle_sets(text, source=source)
+    if tle_sets:
+        cdm["tle_sets"] = tle_sets
+
+    return cdm
+
+
+def _read_text_input_file(item: dict[str, Any]) -> tuple[str, str] | None:
+    file_type = str(item.get("file_type") or "").lower()
+    if file_type not in {".txt", ".md", ".tle"}:
+        return None
+    stored_path = item.get("stored_path") or ""
+    path = Path(stored_path)
+    if not stored_path or not path.exists():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+    if not text.strip():
+        return None
+    return item.get("original_name") or path.name or "text-input", text
+
+
+def _extract_tles_from_input_files(input_files: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
+    merged: dict[str, dict[str, str]] = {}
+    for item in input_files:
+        loaded = _read_text_input_file(item)
+        if not loaded:
+            continue
+        source, text = loaded
+        merged.update(_extract_tle_sets(text, source=source))
+    return merged
+
+
+def _extract_tle_sets(text: str, *, source: str = "text-input") -> dict[str, dict[str, str]]:
+    lines = [line.strip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    tle_sets: dict[str, dict[str, str]] = {}
+    line1_re = re.compile(r"^1\s+(\d{5})[A-Z]?\s+.+")
+    line2_re = re.compile(r"^2\s+(\d{5})\s+.+")
+    for index, line in enumerate(lines):
+        line1_match = line1_re.match(line)
+        if not line1_match or index + 1 >= len(lines):
+            continue
+        next_line = lines[index + 1].strip()
+        line2_match = line2_re.match(next_line)
+        if not line2_match or line2_match.group(1) != line1_match.group(1):
+            continue
+        norad_id = line1_match.group(1)
+        object_name = None
+        if index > 0:
+            candidate = lines[index - 1].strip()
+            if candidate and not candidate.startswith(("1 ", "2 ")) and len(candidate) <= 80:
+                object_name = candidate
+        tle_sets[norad_id] = {
+            "line1": line,
+            "line2": next_line,
+            "source": source,
+        }
+        if object_name:
+            tle_sets[norad_id]["object_name"] = object_name
+    return tle_sets
+
+
+def _extract_cdm_with_llm(text: str) -> dict[str, Any] | None:
+    messages = [
+        {"role": "system", "content": CDM_EXTRACTION_SYSTEM_PROMPT},
+        {"role": "user", "content": CDM_EXTRACTION_USER_PROMPT.format(text=text[:6000])},
+    ]
+    try:
+        result = _chat_completion_json(messages)
+    except Exception:
+        return None
+    return result if isinstance(result, dict) else None
+
+
+def _chat_completion_json(messages: list[dict[str, str]]) -> dict[str, Any] | None:
+    if not settings.OPENAI_API_KEY:
+        return None
+    import httpx
+
+    payload: dict[str, Any] = {
+        "model": settings.OPENAI_MODEL,
+        "messages": messages,
+        "temperature": 0.0,
+        "max_tokens": settings.OPENAI_MAX_TOKENS,
+        "stream": False,
+        "response_format": {"type": "json_object"},
+    }
+    if settings.OPENAI_REASONING_EFFORT:
+        payload["reasoning_effort"] = settings.OPENAI_REASONING_EFFORT
+
+    response = httpx.post(
+        f"{settings.OPENAI_BASE_URL.rstrip('/')}/chat/completions",
+        headers={
+            "Authorization": f"Bearer {settings.OPENAI_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        json=payload,
+        timeout=settings.OPENAI_TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    data = response.json()
+    choices = data.get("choices") or []
+    if not choices:
+        return None
+    content = ((choices[0].get("message") or {}).get("content") or "").strip()
+    if content.startswith("```json"):
+        content = content.replace("```json", "", 1).strip()
+    elif content.startswith("```"):
+        content = content.replace("```", "", 1).strip()
+    if content.endswith("```"):
+        content = content.rsplit("```", 1)[0].strip()
+    return json.loads(content)
+
+
+def _compact_cdm_text(text: str) -> str:
+    compact = re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"NOR\s+AD", "NORAD", compact, flags=re.I)
+
+
+def _dense_cdm_text(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def _first_match(text: str, pattern: str) -> str | None:
+    match = re.search(pattern, text, re.I)
+    return match.group(1) if match else None
+
+
+def _parse_chinese_utc_time(text: str) -> str | None:
+    match = re.search(
+        r"(\d{4})年(\d{1,2})月(\d{1,2})日(\d{1,2})时(\d{1,2})分(\d{1,2})秒UTC",
+        text,
+    )
+    if match:
+        year, month, day, hour, minute, second = [int(part) for part in match.groups()]
+        return f"{year:04d}-{month:02d}-{day:02d}T{hour:02d}:{minute:02d}:{second:02d}Z"
+    iso = _first_match(text, r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)")
+    return iso
+
+
+def _rule_based_recommendation(fields: list[dict[str, Any]]) -> dict[str, Any]:
+    probability_item = _field_item(fields, "碰撞概率")
+    distance_item = _field_item(fields, "最小距离")
+    probability = _as_float(probability_item.get("value") if probability_item else None)
+    distance_m = _distance_to_meters(
+        distance_item.get("value") if distance_item else None,
+        distance_item.get("unit") if distance_item else None,
+    )
+
+    matched_rules = []
+    high_probability = probability is not None and probability >= 1e-3
+    warning_probability = probability is not None and probability >= 1e-4
+    close_distance = distance_m is not None and distance_m <= 500
+    warning_distance = distance_m is not None and distance_m <= 1000
+
+    if high_probability:
+        matched_rules.append(
+            {
+                "rule_id": "R-001",
+                "rule_name": "高概率阈值规则",
+                "condition": "Pc >= 1e-3",
+                "threshold": "1e-3",
+                "actual": _format_probability(probability),
+            }
+        )
+    elif warning_probability:
+        matched_rules.append(
+            {
+                "rule_id": "R-002",
+                "rule_name": "概率预警规则",
+                "condition": "Pc >= 1e-4",
+                "threshold": "1e-4",
+                "actual": _format_probability(probability),
+            }
+        )
+    if close_distance:
+        matched_rules.append(
+            {
+                "rule_id": "R-003",
+                "rule_name": "近距离接近规则",
+                "condition": "D <= 500m",
+                "threshold": "500 m",
+                "actual": _format_distance(distance_m),
+            }
+        )
+    elif warning_distance:
+        matched_rules.append(
+            {
+                "rule_id": "R-004",
+                "rule_name": "安全包络预警规则",
+                "condition": "D <= 1km",
+                "threshold": "1.0 km",
+                "actual": _format_distance(distance_m),
+            }
+        )
+
+    if high_probability or close_distance:
+        recommendation_type = "immediate_evade"
+        confidence = 0.9
+        action = "建议立即执行规避机动"
+    elif warning_probability or warning_distance:
+        recommendation_type = "orbit_maintain"
+        confidence = 0.78
+        action = "建议进行轨道维持评估并加强观测"
+    elif probability is None or distance_m is None:
+        recommendation_type = "data_insufficient"
+        confidence = 0.45
+        action = "缺少碰撞概率或最小距离，当前只能给出数据不足结论，请补充关键风险字段后再进行处置判断"
+    else:
+        recommendation_type = "continue_observe"
+        confidence = 0.82
+        action = "建议继续观测"
+
+    reasoning = (
+        f"碰撞概率 {_format_probability(probability)}，最小距离 {_format_distance(distance_m)}。"
+        f"{action}。"
+    )
+    return {
+        "recommendation_type": recommendation_type,
+        "confidence": confidence,
+        "reasoning": reasoning,
+        "matched_rules": matched_rules,
+        "multi_agent_eval": None,
+        "manual_review_required": False,
+        "manual_review_reason": None,
+    }
+
+
+def _fields_with_cdm_clean_fallback(fields: list[dict[str, Any]], cdm_clean: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not cdm_clean:
+        return fields
+
+    merged = list(fields)
+    present = {str(field.get("name")) for field in merged}
+    present_canonical = {FIELD_ALIASES.get(name, name) for name in present}
+    for field in _cdm_clean_to_fields(cdm_clean):
+        name = str(field.get("name"))
+        canonical = FIELD_ALIASES.get(name, name)
+        if name not in present and canonical not in present_canonical:
+            merged.append(field)
+            present.add(name)
+            present_canonical.add(canonical)
+    return merged
+
+
+def _reconcile_plugin_physics(recommendation: dict[str, Any]) -> dict[str, Any]:
+    physics_check = recommendation.get("plugin_physics_check") or {}
+    if physics_check.get("status") != "conflict":
+        return recommendation
+
+    reconciled = dict(recommendation)
+    original_reasoning = reconciled.get("reasoning") or ""
+    distance_delta = physics_check.get("distance_delta_m")
+    tca_delta = physics_check.get("tca_delta_seconds")
+    conflict_rule = {
+        "rule_id": "R-PHY-001",
+        "rule_name": "物理校验一致性规则",
+        "condition": "用户 TLE SGP4 与外部 CDM 差异超过阈值",
+        "threshold": "距离倍率 >= 10 或 TCA 差异 >= 300s",
+        "actual": f"距离差 {distance_delta} m，TCA差 {tca_delta} s",
+    }
+    matched_rules = list(reconciled.get("matched_rules") or [])
+    if not any(rule.get("rule_id") == conflict_rule["rule_id"] for rule in matched_rules):
+        matched_rules.append(conflict_rule)
+
+    reconciled.update(
+        {
+            "recommendation_type": "data_conflict_review",
+            "confidence": min(float(reconciled.get("confidence") or 0.6), 0.6),
+            "matched_rules": matched_rules,
+            "manual_review_required": False,
+            "manual_review_reason": None,
+            "reasoning": (
+                f"{original_reasoning} 物理校验与外部 CDM 差异显著："
+                f"{physics_check.get('message')} 最终结论调整为数据冲突，"
+                "不输出自动规避或继续观测的单一处置指令；请复核 CDM、TLE/星历来源和计算模型。"
+            ).strip(),
+        }
+    )
+    return reconciled
+
+
+def _plugin_status_label(status: str | None) -> str:
+    return PLUGIN_STATUS_LABELS.get(status or "", status or "未知状态")
+
+
+def _plugin_error_hint(error: str | None) -> str:
+    if not error:
+        return ""
+    if "connect" in error.lower() or "connection" in error.lower():
+        return "连接失败或服务未启动，"
+    if "timeout" in error.lower():
+        return "调用超时，"
+    return f"错误信息：{error}，"
+
+
 def _cdm_clean_to_fields(cdm: dict[str, Any]) -> list[dict[str, Any]]:
     labels = {
         "message_id": ("事件编号", ""),
@@ -222,6 +724,7 @@ def _cdm_clean_to_fields(cdm: dict[str, Any]) -> list[dict[str, Any]]:
         "reference_frame": ("参考坐标系", ""),
         "covariance_present": ("协方差信息", ""),
     }
+    evidence_source = cdm.get("_evidence_source") or "cdm-app"
     fields = []
     for key, (name, unit) in labels.items():
         if key not in cdm:
@@ -233,7 +736,7 @@ def _cdm_clean_to_fields(cdm: dict[str, Any]) -> list[dict[str, Any]]:
                 "unit": unit,
                 "confidence": 0.95,
                 "evidence": {
-                    "source": "cdm-app",
+                    "source": evidence_source,
                     "page": 1,
                     "paragraph": 0,
                     "text": key,

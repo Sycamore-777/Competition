@@ -31,6 +31,13 @@ from app.utils.logger import logger
 router = APIRouter()
 
 
+def _safe_upload_name(filename: str | None) -> str:
+    if not filename:
+        return "upload.bin"
+    safe_name = filename.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    return safe_name or "upload.bin"
+
+
 def _json_loads(raw: str | None, fallback: Any) -> Any:
     if not raw:
         return fallback
@@ -65,6 +72,7 @@ async def create_task_endpoint(
     background_tasks: BackgroundTasks,
     task_type: str = Form(...),
     url: str | None = Form(None),
+    text_input: str | None = Form(None),
     strategy_config: str | None = Form(None),
     files: list[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
@@ -78,12 +86,24 @@ async def create_task_endpoint(
         content = await f.read()
         file_contents.append(content)
         file_meta = {
-            "original_name": f.filename,
+            "original_name": _safe_upload_name(f.filename),
             "stored_path": "",
-            "file_type": Path(f.filename).suffix.lower() if f.filename else "",
+            "file_type": Path(_safe_upload_name(f.filename)).suffix.lower() if f.filename else "",
             "size": len(content),
         }
         input_files_meta.append(file_meta)
+
+    if text_input and text_input.strip():
+        content = text_input.strip().encode("utf-8")
+        file_contents.append(content)
+        input_files_meta.append(
+            {
+                "original_name": "chat-input.txt",
+                "stored_path": "",
+                "file_type": ".txt",
+                "size": len(content),
+            }
+        )
 
     strategy = None
     if strategy_config:
@@ -105,7 +125,7 @@ async def create_task_endpoint(
     task_dir = raw_dir / task.id
     task_dir.mkdir(parents=True, exist_ok=True)
     for i, content in enumerate(file_contents):
-        fname = input_files_meta[i]["original_name"]
+        fname = _safe_upload_name(input_files_meta[i]["original_name"])
         if fname:
             dest = task_dir / fname
             dest.write_bytes(content)
@@ -246,7 +266,7 @@ async def approve_manual_review(task_id: str, db: Session = Depends(get_db)):
         "manual_review_resolution": "approved",
     }
     if report.get("report_path"):
-        Path(report["report_path"]).write_text(json.dumps(report, ensure_ascii=False, indent=2))
+        Path(report["report_path"]).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
     statuses = _json_loads(task.step_statuses, {})
     now = approved_at.isoformat()

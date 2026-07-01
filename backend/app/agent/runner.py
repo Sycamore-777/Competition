@@ -11,20 +11,22 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from app.agent.planner import AgentPlanner
-from app.agent.policy import ACTION_CONFIDENCE_MIN, FIELD_CONFIDENCE_MIN
 from app.agent.schemas import (
-    ArtifactPayload,
     FailPayload,
     FinalizePayload,
-    ManualReviewPayload,
     StepStatusPayload,
     ToolCallPayload,
 )
 from app.agent.tools import AgentTools
 from app.database import SessionLocal
-from app.models.task import AgentPlan, AgentToolCall, ManualReviewRecord, Task, TaskArtifact
+from app.models.task import AgentPlan, AgentToolCall, Task, TaskArtifact
 from app.schemas.common import StepName, TaskStatus
 from app.utils.logger import logger
+
+# 工具调用重试配置: 简单指数退避
+TOOL_MAX_RETRIES = 2
+TOOL_RETRY_INITIAL_DELAY = 0.5
+TOOL_RETRY_BACKOFF = 2.0
 
 
 def _now() -> str:
@@ -210,46 +212,17 @@ class AgentRunner:
                     {"tool_call_id": call_id, "tool_name": step.tool, "step": step.step_name},
                 )
                 call_started = time.time()
-                try:
-                    output = await self._execute_tool(
-                        task_id=task_id,
-                        tool=step.tool,
-                        context=context,
-                        agent_trace={"plan_id": plan.plan_id, "tool_call_ids": tool_call_ids},
-                        total_time_seconds=round(time.time() - started, 2),
-                    )
-                except Exception as exc:
-                    duration = round(time.time() - call_started, 2)
-                    logger.exception(
-                        "[agent-run] task={} event=tool_call_failed call_id={} step={} tool={} duration={}s error={}",
-                        task_id,
-                        call_id,
-                        step.step_name,
-                        step.tool,
-                        duration,
-                        exc,
-                    )
-                    await self._record_tool_call(
-                        task_id,
-                        ToolCallPayload(
-                            tool_call_id=call_id,
-                            plan_id=plan.plan_id,
-                            tool_name=step.tool,
-                            step_name=step.step_name,
-                            input_summary=input_summary,
-                            output_summary={},
-                            status="failed",
-                            duration=duration,
-                            error=str(exc),
-                        ),
-                    )
-                    await self.sink.emit(
-                        "tool_call_failed",
-                        {"tool_call_id": call_id, "tool_name": step.tool, "error": str(exc), "retryable": False},
-                    )
-                    await self._fail(task_id, FailPayload(error=str(exc), step=step.step_name))
-                    raise
-
+                output = await self._execute_tool_with_retry(
+                    task_id=task_id,
+                    tool=step.tool,
+                    step_name=step.step_name,
+                    plan_id=plan.plan_id,
+                    call_id=call_id,
+                    input_summary=input_summary,
+                    context=context,
+                    agent_trace={"plan_id": plan.plan_id, "tool_call_ids": tool_call_ids},
+                    total_time_seconds=round(time.time() - started, 2),
+                )
                 duration = round(time.time() - call_started, 2)
                 output_summary = self._output_summary(step.tool, output)
                 token_logs = _token_logs_from_output(step.tool, output)
@@ -303,24 +276,28 @@ class AgentRunner:
                 )
                 await self.sink.emit("step_completed", {"step": step.step_name, "duration": duration})
 
-                review = self._manual_review_reason(context)
-                if review:
-                    logger.warning(
-                        "[agent-run] task={} event=manual_review_required reason={} detail={}",
-                        task_id,
-                        review["reason"],
-                        _compact(review["detail"]),
-                    )
-                    payload = ManualReviewPayload(
-                        reason=review["reason"],
-                        detail=review["detail"],
-                        suggested_action="请人工确认关键字段或处置建议后重试任务",
-                    )
-                    await self._manual_review(task_id, payload)
-                    await self.sink.emit("manual_review_required", payload.model_dump())
-                    return {"task_id": task_id, "status": TaskStatus.MANUAL_REVIEW}
-
             report = context.get("report", {})
+            # 标注缺失字段, 反馈给用户补充 (不触发人工复核, 直接完成任务)
+            missing_info = self._collect_missing_info(context)
+            if missing_info:
+                report.setdefault("summary", {})["missing_info"] = missing_info
+                report.setdefault("summary", {})["has_missing"] = True
+                # 重新生成 markdown 以包含缺失字段提示
+                from app.agent.report_builder import _build_markdown
+                report["report_markdown"] = _build_markdown(
+                    summary=report.get("summary", {}),
+                    extracted_fields=report.get("extracted_fields", []),
+                    action_recommendation=report.get("action_recommendation", {}),
+                    evidence_map=report.get("evidence_map", []),
+                    agent_trace={"plan_id": plan.plan_id, "tool_call_ids": tool_call_ids},
+                )
+                # 重新落盘报告
+                report_path = report.get("report_path")
+                if report_path:
+                    from pathlib import Path
+                    Path(report_path).write_text(
+                        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+                    )
             trace_summary = {
                 "plan_id": plan.plan_id,
                 "tool_call_count": len(tool_call_ids),
@@ -344,6 +321,7 @@ class AgentRunner:
                     "report_path": report.get("report_path"),
                     "summary": report.get("summary", {}),
                     "total_elapsed": round(time.time() - started, 2),
+                    "missing_info": missing_info,
                 },
             )
             return {"task_id": task_id, "status": TaskStatus.COMPLETED, "report": report}
@@ -474,34 +452,97 @@ class AgentRunner:
             {"artifact_type": artifact_type, "ref": artifact.ref, "summary": summary},
         )
 
-    async def _manual_review(self, task_id: str, payload: ManualReviewPayload) -> None:
-        record = ManualReviewRecord(
-            task_id=task_id,
-            reason=payload.reason,
-            detail_json=_dump({**payload.detail, "suggested_action": payload.suggested_action}),
-        )
-        task = self._get_task(task_id)
-        statuses = json.loads(task.step_statuses) if task.step_statuses else {}
-        statuses[StepName.MANUAL_REVIEW.value] = {
-            "status": "running",
-            "started_at": _now(),
-            "finished_at": None,
-            "duration": None,
-            "error": None,
-            "metadata": {"reason": payload.reason, "detail": payload.detail},
-        }
-        task.status = TaskStatus.MANUAL_REVIEW
-        task.current_step = StepName.MANUAL_REVIEW.value
-        task.step_statuses = _dump(statuses)
-        task.error_message = payload.reason
-        self.db.add(record)
-        self.db.commit()
-        logger.info(
-            "[agent-run] task={} event=manual_review_saved record_id={} reason={}",
-            task_id,
-            record.id,
-            payload.reason,
-        )
+    async def _execute_tool_with_retry(
+        self,
+        task_id: str,
+        tool: str,
+        step_name: str,
+        plan_id: str,
+        call_id: str,
+        input_summary: dict[str, Any],
+        context: dict[str, Any],
+        agent_trace: dict[str, Any],
+        total_time_seconds: float,
+    ) -> dict[str, Any]:
+        """带简单指数退避重试的工具执行 (A3). 失败时更新 step 状态为 failed (A4)."""
+        last_exc: Exception | None = None
+        for attempt in range(TOOL_MAX_RETRIES + 1):
+            try:
+                return await self._execute_tool(
+                    task_id=task_id,
+                    tool=tool,
+                    context=context,
+                    agent_trace=agent_trace,
+                    total_time_seconds=total_time_seconds,
+                )
+            except Exception as exc:
+                last_exc = exc
+                if attempt < TOOL_MAX_RETRIES:
+                    delay = TOOL_RETRY_INITIAL_DELAY * (TOOL_RETRY_BACKOFF ** attempt)
+                    logger.warning(
+                        "[agent-run] task={} tool={} attempt={} failed, retry in {}s: {}",
+                        task_id, tool, attempt + 1, delay, exc,
+                    )
+                    await self.sink.emit(
+                        "tool_call_failed",
+                        {"tool_call_id": call_id, "tool_name": tool, "error": str(exc), "retryable": True, "attempt": attempt + 1},
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                # 重试用尽
+                duration = 0.0
+                logger.exception(
+                    "[agent-run] task={} tool={} retries exhausted: {}", task_id, tool, exc,
+                )
+                await self._record_tool_call(
+                    task_id,
+                    ToolCallPayload(
+                        tool_call_id=call_id,
+                        plan_id=plan_id,
+                        tool_name=tool,
+                        step_name=step_name,
+                        input_summary=input_summary,
+                        output_summary={},
+                        status="failed",
+                        duration=duration,
+                        error=str(exc),
+                    ),
+                )
+                await self.sink.emit(
+                    "tool_call_failed",
+                    {"tool_call_id": call_id, "tool_name": tool, "error": str(exc), "retryable": False},
+                )
+                # A4: step 失败状态更新
+                await self._update_step(
+                    task_id,
+                    step_name,
+                    StepStatusPayload(status="failed", finished_at=_now(), error=str(exc), metadata={"tool": tool}),
+                )
+                await self._fail(task_id, FailPayload(error=str(exc), step=step_name))
+                raise
+
+        raise last_exc  # type: ignore[misc]
+
+    def _collect_missing_info(self, context: dict[str, Any]) -> dict[str, Any] | None:
+        """收集缺失字段信息, 反馈给用户补充 (替代人工复核)."""
+        extracted = context.get("extracted_fields") or {}
+        missing_fields = extracted.get("missing_fields") or []
+        warnings = []
+        if missing_fields:
+            warnings.append({
+                "type": "missing_fields",
+                "fields": missing_fields,
+                "hint": "部分关键字段未能从输入中识别，建议补充更完整的 CDM 文档或直接填写缺失字段后重新提交。",
+            })
+        action = context.get("action_recommendation") or {}
+        if action.get("manual_review_required"):
+            warnings.append({
+                "type": "low_confidence",
+                "reason": action.get("manual_review_reason") or "处置建议置信度不足",
+                "confidence": action.get("confidence"),
+                "hint": "处置建议置信度较低，建议核对输入数据或补充更多信息后重新分析。",
+            })
+        return {"warnings": warnings} if warnings else None
 
     async def _finalize(self, task_id: str, payload: FinalizePayload) -> None:
         task = self._get_task(task_id)
@@ -599,57 +640,6 @@ class AgentRunner:
             context["action_recommendation"] = output
         elif tool == "generate_report":
             context["report"] = output
-
-    def _manual_review_reason(self, context: dict[str, Any]) -> dict[str, Any] | None:
-        extracted = context.get("extracted_fields")
-        if extracted:
-            missing = extracted.get("missing_fields") or []
-            confidence = float(extracted.get("overall_confidence") or 0)
-            if missing:
-                return {"reason": "字段抽取缺失关键字段", "detail": {"missing_fields": missing}}
-            if confidence < FIELD_CONFIDENCE_MIN:
-                return {
-                    "reason": "字段抽取整体置信度不足",
-                    "detail": {"overall_confidence": confidence, "threshold": FIELD_CONFIDENCE_MIN},
-                }
-        action = context.get("action_recommendation")
-        if action:
-            confidence = float(action.get("confidence") or 0)
-            if action.get("manual_review_required"):
-                validation = action.get("cdm_validation") or {}
-                cdm_clean = (
-                    context.get("extracted_fields", {}).get("cdm_clean")
-                    or context.get("parsed_document", {}).get("cdm_clean")
-                    or {}
-                )
-                return {
-                    "reason": action.get("manual_review_reason") or "处置建议要求人工复核",
-                    "detail": {
-                        "recommendation_type": action.get("recommendation_type"),
-                        "confidence": action.get("confidence"),
-                        "cdm_clean": cdm_clean,
-                        "cdm_validation": validation,
-                        "validation_errors": validation.get("error_list") or [],
-                        "review_focus": _review_focus(validation.get("error_list") or []),
-                    },
-                }
-            if confidence < ACTION_CONFIDENCE_MIN:
-                return {
-                    "reason": "处置建议置信度不足",
-                    "detail": {"confidence": confidence, "threshold": ACTION_CONFIDENCE_MIN},
-                }
-        return None
-
-
-def _review_focus(errors: list[dict[str, Any]]) -> list[str]:
-    if not errors:
-        return ["确认处置建议是否需要人工批准"]
-    focus: list[str] = []
-    for error in errors[:8]:
-        field = error.get("field") or "unknown"
-        msg = error.get("msg") or "字段校验未通过"
-        focus.append(f"{field}: {msg}")
-    return focus
 
 
 async def run_agent_task(task_id: str) -> None:

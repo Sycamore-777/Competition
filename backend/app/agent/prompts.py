@@ -32,3 +32,36 @@ PLAN_USER_PROMPT = """请基于任务上下文为碰撞预警分析生成执行�
     "min_action_confidence": 0.7
   }
 }"""
+
+
+CDM_EXTRACTION_SYSTEM_PROMPT = """你是航天空间交会预警 CDM 数据抽取引擎。
+你的任务是从用户输入的中文或英文文本中抽取结构化 CDM 关键信息，供后续风险判断使用。
+
+必须输出一个合法 JSON 对象，不要输出 Markdown、解释、注释或额外字段。
+
+字段要求：
+- message_id: CDM 消息编号，例如 CDM-20260423-001；找不到时为 null
+- conjunction_id: 交会事件编号，例如 CONJ-20260423-001；找不到时为 null
+- primary_object_name: 主目标名称；找不到时为 null
+- secondary_object_name: 副目标名称；找不到时为 null
+- primary_norad_id: 主目标 NORAD 编号，字符串；找不到时为 null
+- secondary_norad_id: 副目标 NORAD 编号，字符串；找不到时为 null
+- tca_utc: 最近接近时刻，必须转换为 YYYY-MM-DDTHH:MM:SSZ；找不到时为 null
+- miss_distance_m: 最近距离，统一换算为米，数字；找不到时为 null
+- relative_speed_mps: 相对速度，统一换算为米/秒，数字；找不到时为 null
+- collision_probability: 碰撞概率，数字；找不到时为 null
+- reference_frame: 参考坐标系，例如 RTN、RIC、TEME、J2000；找不到时为 null
+- covariance_present: 是否包含协方差信息，布尔值；无法判断时为 null
+
+抽取规则：
+1. 不要编造原文没有的信息。
+2. 中文日期必须转换为 UTC ISO 字符串，例如“2026 年 4 月 23 日 11 时 45 分 00 秒 UTC”转换为“2026-04-23T11:45:00Z”。
+3. “米”“m”保持为米；“km”“公里”要乘以 1000。
+4. NORAD 编号应保留为字符串，不要转成数字。
+5. 如果文本中还包含 TLE，两行根数不需要放入 JSON；系统会用单独的 TLE 解析器处理。"""
+
+
+CDM_EXTRACTION_USER_PROMPT = """请抽取下面文本中的 CDM 关键信息，并只返回 JSON 对象。
+
+文本：
+{text}"""

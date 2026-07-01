@@ -25,10 +25,10 @@ export function FieldTable({ fields }: FieldTableProps) {
   return (
     <Table>
       <TableHeader>
-        <TableRow>
-          <TableHead className="w-[200px]">字段名称</TableHead>
-          <TableHead>字段值</TableHead>
-          <TableHead className="w-[100px]">单位</TableHead>
+        <TableRow className="border-border hover:bg-transparent">
+          <TableHead className="mono-label w-[200px]">字段名称</TableHead>
+          <TableHead className="mono-label">字段值</TableHead>
+          <TableHead className="mono-label w-[100px]">单位</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -40,15 +40,15 @@ export function FieldTable({ fields }: FieldTableProps) {
           return (
             <TableRow
               key={`${field.name}-${idx}`}
-              className={isHighRisk ? "bg-red-50" : undefined}
+              className={`border-border ${isHighRisk ? "border-l-2 border-l-destructive bg-destructive/10" : ""}`}
             >
-              <TableCell className="font-medium">{field.name}</TableCell>
-              <TableCell>
+              <TableCell className="font-mono text-[13px] font-medium">{field.name}</TableCell>
+              <TableCell className={`font-mono text-[13px] ${isHighRisk ? "text-destructive font-semibold" : ""}`}>
                 {typeof field.value === "number" && field.value < 0.01
                   ? field.value.toExponential(2)
                   : String(field.value)}
               </TableCell>
-              <TableCell className="text-muted-foreground">
+              <TableCell className="font-mono text-[13px] text-muted-foreground">
                 {field.unit || "—"}
               </TableCell>
             </TableRow>

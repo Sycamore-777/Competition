@@ -1,8 +1,8 @@
 {
     "llm": {
-        "model": "deepseek-v4-flash",
-        "api_key": "XXXX",
-        "base_url": "https://api.deepseek.com/v1",
+        "model": "Qwen/Qwen3-8B",
+        "api_key": "",
+        "base_url": "https://api.siliconflow.cn/v1",
         "temperature": 0.0,
         "max_tokens": 8192
     }

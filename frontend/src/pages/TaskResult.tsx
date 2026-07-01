@@ -10,7 +10,8 @@ import { EvidencePanel } from "@/components/EvidencePanel";
 import { MarkdownReport } from "@/components/MarkdownReport";
 import { useTaskStore } from "@/store/useTaskStore";
 import { STATUS_CONFIG, TASK_TYPE_OPTIONS, RECOMMENDATION_CONFIG } from "@/constants";
-import { ArrowLeft, Download, Clock, ShieldAlert } from "lucide-react";
+import type { MissingInfoWarning } from "@/types/task";
+import { ArrowLeft, Download, Clock, ShieldAlert, FileText, Activity, Target, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 
 const prettyJson = (value: unknown) => JSON.stringify(value ?? {}, null, 2);
@@ -40,9 +41,11 @@ export function TaskResult() {
   if (!currentTask || !taskResult) {
     return (
       <div className="max-w-4xl mx-auto text-center py-20 text-muted-foreground">
-        <ShieldAlert className="h-12 w-12 mx-auto mb-4" />
-        <p>加载中或结果不可用</p>
-        <Button variant="outline" className="mt-4" onClick={() => navigate(-1)}>
+        <div className="relative inline-flex">
+          <ShieldAlert className="relative h-12 w-12 mx-auto mb-4 text-primary/70" />
+        </div>
+        <p className="font-mono">加载中或结果不可用</p>
+        <Button variant="outline" className="mt-4 border border-border" onClick={() => navigate(-1)}>
           返回
         </Button>
       </div>
@@ -129,75 +132,112 @@ export function TaskResult() {
   });
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
+    <div className="mx-auto max-w-6xl space-y-5">
+      <div className="panel crosshair-corners p-5">
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={() => navigate(-1)}>
+          <Button variant="ghost" size="icon" className="border border-border" onClick={() => navigate(-1)}>
             <ArrowLeft className="h-5 w-5" />
           </Button>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">分析结果</h1>
-            <p className="text-muted-foreground text-sm mt-0.5">
-              任务 {taskId?.slice(0, 8)}... 的详细分析报告
+            <h1 className="display text-2xl font-medium leading-none">分析结果</h1>
+            <p className="mono-label mt-2">
+              TASK · {taskId?.slice(0, 8)}… · BRIEF / EVIDENCE / LOG
             </p>
           </div>
         </div>
+        <div className="flex flex-wrap gap-2">
+        <Button variant="outline" onClick={handleDownloadMarkdown}>
+          <FileText className="mr-2 h-4 w-4" />
+          下载简报
+        </Button>
         <Button onClick={handleDownloadJSON}>
           <Download className="h-4 w-4 mr-2" />
           下载 JSON
         </Button>
+        </div>
+      </div>
       </div>
 
-      {/* Summary card */}
-      <Card>
-        <CardContent className="pt-6">
-          <div className="grid grid-cols-2 gap-6 md:grid-cols-4">
-            <div>
-              <p className="text-xs text-muted-foreground">任务类型</p>
-              <p className="text-sm font-medium mt-1">{typeLabel}</p>
+      {/* Summary card — 仪器读数网格 */}
+      <Card className="panel">
+        <CardContent className="p-0">
+          <div className="grid divide-y divide-border md:grid-cols-4 md:divide-x md:divide-y-0">
+            <div className="p-4">
+              <p className="mono-label">任务类型</p>
+              <p className="mt-2 font-mono text-sm font-semibold text-primary">{typeLabel}</p>
             </div>
-            <div>
-              <p className="text-xs text-muted-foreground">总耗时</p>
-              <div className="flex items-center gap-1 mt-1">
+            <div className="p-4">
+              <p className="mono-label">总耗时</p>
+              <div className="mt-2 flex items-center gap-1.5">
                 <Clock className="h-4 w-4 text-muted-foreground" />
-                <p className="text-sm font-medium">{totalDuration}s</p>
+                <p className="font-mono text-sm font-semibold">{totalDuration}s</p>
               </div>
             </div>
-            <div>
-              <p className="text-xs text-muted-foreground">状态</p>
-              <Badge
-                className={`mt-1 ${statusConfig?.bgColor} ${statusConfig?.color} border-0`}
-              >
-                {statusConfig?.label ?? currentTask.status}
-              </Badge>
+            <div className="p-4">
+              <p className="mono-label">状态</p>
+              <div className="mt-2 flex items-center gap-2">
+                <span className={`led ${statusConfig?.color ?? "text-muted-foreground"}`} />
+                <span className={`font-mono text-sm font-semibold ${statusConfig?.color ?? ""}`}>
+                  {statusConfig?.label ?? currentTask.status}
+                </span>
+              </div>
             </div>
-            <div>
-              <p className="text-xs text-muted-foreground">核心结论</p>
-              <Badge
-                className={`mt-1 ${recConfig.bgColor} ${recConfig.color} border-0`}
-              >
-                {recConfig.label}
-              </Badge>
+            <div className="p-4">
+              <p className="mono-label">核心结论</p>
+              <div className="mt-2 flex items-center gap-2">
+                <span className={`led ${recConfig.color}`} />
+                <span className={`font-mono text-sm font-semibold ${recConfig.color}`}>
+                  {recConfig.label}
+                </span>
+              </div>
             </div>
           </div>
         </CardContent>
       </Card>
 
+      {/* Missing info warning banner (替代人工复核, 友好提示用户补充) */}
+      {taskResult.summary.missing_info?.warnings &&
+        taskResult.summary.missing_info.warnings.length > 0 && (
+        <Card className="border-l-2 border-l-primary border-border bg-primary/5">
+          <CardContent className="p-4">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+              <div className="flex-1 space-y-1.5 text-sm">
+                <p className="font-semibold text-primary">部分信息需要您补充</p>
+                {taskResult.summary.missing_info.warnings.map((w: MissingInfoWarning, i: number) => (
+                  <div key={i} className="text-foreground/90">
+                    {w.type === "missing_fields" && w.fields && w.fields.length > 0 && (
+                      <p className="font-mono text-[13px]">缺失字段：{w.fields.join("、")}</p>
+                    )}
+                    {w.type === "low_confidence" && w.reason && <p className="font-mono text-[13px]">{w.reason}</p>}
+                    {w.hint && <p className="mono-label opacity-90">提示：{w.hint}</p>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Detail tabs */}
       <Tabs defaultValue="brief">
-        <TabsList className="w-full justify-start">
+        <TabsList className="w-full justify-start border border-border bg-card p-1">
           <TabsTrigger value="brief">分析简报</TabsTrigger>
-          <TabsTrigger value="fields">抽取字段</TabsTrigger>
+          <TabsTrigger value="fields">关键信息</TabsTrigger>
           <TabsTrigger value="action">处置建议</TabsTrigger>
           <TabsTrigger value="evidence">证据映射</TabsTrigger>
           <TabsTrigger value="logs">运行日志</TabsTrigger>
         </TabsList>
 
         <TabsContent value="brief" className="mt-4">
-          <Card>
+          <Card className="panel">
             <CardHeader>
               <div className="flex items-center justify-between">
-                <CardTitle className="text-base">分析简报</CardTitle>
+                <CardTitle className="display flex items-center gap-2 text-lg">
+                  <FileText className="h-4 w-4 text-primary" />
+                  分析简报
+                </CardTitle>
                 <Button variant="outline" size="sm" onClick={handleDownloadMarkdown}>
                   <Download className="mr-2 h-4 w-4" />
                   下载简报
@@ -207,9 +247,8 @@ export function TaskResult() {
             <CardContent>
               <MarkdownReport markdown={taskResult.report_markdown} />
               {taskResult.agent_trace_summary && (
-                <div className="mt-4 rounded-md border p-3 text-xs text-muted-foreground">
-                  plan: {taskResult.agent_trace_summary.plan_id ?? "-"} · tool calls:{" "}
-                  {taskResult.agent_trace_summary.tool_call_count ?? 0}
+                <div className="mt-4 border border-border bg-muted/40 p-3">
+                  <p className="mono-label">plan · {taskResult.agent_trace_summary.plan_id ?? "-"} · tool calls · {taskResult.agent_trace_summary.tool_call_count ?? 0}</p>
                 </div>
               )}
             </CardContent>
@@ -217,9 +256,12 @@ export function TaskResult() {
         </TabsContent>
 
         <TabsContent value="fields" className="mt-4">
-          <Card>
+          <Card className="panel">
             <CardHeader>
-              <CardTitle className="text-base">结构化字段</CardTitle>
+              <CardTitle className="display flex items-center gap-2 text-lg">
+                <Target className="h-4 w-4 text-primary" />
+                结构化关键信息
+              </CardTitle>
             </CardHeader>
             <CardContent>
               <FieldTable fields={taskResult.extracted_fields} />
@@ -232,9 +274,12 @@ export function TaskResult() {
         </TabsContent>
 
         <TabsContent value="evidence" className="mt-4">
-          <Card>
+          <Card className="panel">
             <CardHeader>
-              <CardTitle className="text-base">证据来源映射</CardTitle>
+              <CardTitle className="display flex items-center gap-2 text-lg">
+                <Activity className="h-4 w-4 text-primary" />
+                证据来源映射
+              </CardTitle>
             </CardHeader>
             <CardContent>
               <EvidencePanel evidenceMap={taskResult.evidence_map} />
@@ -243,10 +288,10 @@ export function TaskResult() {
         </TabsContent>
 
         <TabsContent value="logs" className="mt-4">
-          <Card>
+          <Card className="panel">
             <CardHeader>
               <div className="flex items-center justify-between">
-                <CardTitle className="text-base">运行日志</CardTitle>
+                <CardTitle className="display text-lg">运行日志</CardTitle>
                 <Button variant="outline" size="sm" onClick={handleDownloadRunLog}>
                   <Download className="mr-2 h-4 w-4" />
                   下载日志
@@ -258,24 +303,24 @@ export function TaskResult() {
                 <p className="text-sm text-muted-foreground">暂无运行日志</p>
               ) : (
                 <>
-                  <div className="grid gap-3 md:grid-cols-4">
-                    <div className="rounded-md border p-3">
-                      <p className="text-xs text-muted-foreground">Plan ID</p>
-                      <p className="mt-1 break-all font-mono text-xs">
+                  <div className="grid gap-px border border-border bg-border md:grid-cols-4">
+                    <div className="bg-card p-3">
+                      <p className="mono-label">Plan ID</p>
+                      <p className="mt-1 break-all font-mono text-xs text-primary">
                         {agentState.plan?.plan_id ?? "-"}
                       </p>
                     </div>
-                    <div className="rounded-md border p-3">
-                      <p className="text-xs text-muted-foreground">模型</p>
-                      <p className="mt-1 text-sm">{agentState.plan?.model ?? "-"}</p>
+                    <div className="bg-card p-3">
+                      <p className="mono-label">模型</p>
+                      <p className="mt-1 font-mono text-xs">{agentState.plan?.model ?? "-"}</p>
                     </div>
-                    <div className="rounded-md border p-3">
-                      <p className="text-xs text-muted-foreground">工具调用</p>
-                      <p className="mt-1 text-sm">{agentState.tool_calls.length}</p>
+                    <div className="bg-card p-3">
+                      <p className="mono-label">工具调用</p>
+                      <p className="mt-1 font-mono text-sm font-semibold">{agentState.tool_calls.length}</p>
                     </div>
-                    <div className="rounded-md border p-3">
-                      <p className="text-xs text-muted-foreground">产物</p>
-                      <p className="mt-1 text-sm">{agentState.artifacts.length}</p>
+                    <div className="bg-card p-3">
+                      <p className="mono-label">产物</p>
+                      <p className="mt-1 font-mono text-sm font-semibold">{agentState.artifacts.length}</p>
                     </div>
                   </div>
 
@@ -372,45 +417,45 @@ export function TaskResult() {
                   </div>
 
                   <div className="space-y-2">
-                    <p className="text-sm font-medium">工具调用明细</p>
+                    <p className="mono-label">工具调用明细</p>
                     <div className="space-y-3">
                       {agentState.tool_calls.map((call) => (
-                        <div key={call.tool_call_id} className="rounded-md border p-3">
+                        <div key={call.tool_call_id} className="border border-border bg-card p-3">
                           <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <Badge variant="outline" className="font-mono">
+                            <Badge variant="outline" className="font-mono text-primary">
                               {call.tool_name}
                             </Badge>
                             <span className="text-muted-foreground">步骤:</span>
-                            <span>{call.step_name}</span>
+                            <span className="font-mono">{call.step_name}</span>
                             <span className="text-muted-foreground">状态:</span>
-                            <span>{call.status}</span>
+                            <span className="font-mono">{call.status}</span>
                             <span className="text-muted-foreground">耗时:</span>
-                            <span>{call.duration ?? "-"}s</span>
-                            <span className="ml-auto break-all font-mono text-muted-foreground">
+                            <span className="font-mono">{call.duration ?? "-"}s</span>
+                            <span className="ml-auto break-all font-mono text-muted-foreground/70">
                               {call.tool_call_id}
                             </span>
                           </div>
-                          <div className="mt-3 grid gap-3 text-xs md:grid-cols-2">
-                            <div className="rounded bg-muted/50 p-2">
-                              <p className="mb-1 font-medium">输入摘要</p>
+                          <div className="mt-3 grid gap-px border border-border bg-border text-xs md:grid-cols-2">
+                            <div className="bg-muted/60 p-2">
+                              <p className="mono-label mb-1">输入摘要</p>
                               <p className="break-words font-mono text-muted-foreground">
                                 {compactJson(call.input_summary)}
                               </p>
                             </div>
-                            <div className="rounded bg-muted/50 p-2">
-                              <p className="mb-1 font-medium">输出摘要</p>
+                            <div className="bg-muted/60 p-2">
+                              <p className="mono-label mb-1">输出摘要</p>
                               <p className="break-words font-mono text-muted-foreground">
                                 {compactJson(call.output_summary)}
                               </p>
                             </div>
                           </div>
                           <details className="mt-3 text-xs">
-                            <summary className="cursor-pointer text-primary">查看完整输入 / 输出 JSON</summary>
-                            <div className="mt-2 grid gap-3 md:grid-cols-2">
-                              <pre className="max-h-72 max-w-full overflow-auto whitespace-pre rounded bg-muted p-3 font-mono text-[11px] leading-5">
+                            <summary className="mono-label cursor-pointer text-primary hover:opacity-80">查看完整输入 / 输出 JSON</summary>
+                            <div className="mt-2 grid gap-px border border-border bg-border md:grid-cols-2">
+                              <pre className="max-h-72 max-w-full overflow-auto whitespace-pre bg-muted/60 p-3 font-mono text-[11px] leading-5">
                                 {prettyJson(call.input_summary)}
                               </pre>
-                              <pre className="max-h-72 max-w-full overflow-auto whitespace-pre rounded bg-muted p-3 font-mono text-[11px] leading-5">
+                              <pre className="max-h-72 max-w-full overflow-auto whitespace-pre bg-muted/60 p-3 font-mono text-[11px] leading-5">
                                 {prettyJson(call.output_summary)}
                               </pre>
                             </div>
@@ -421,8 +466,8 @@ export function TaskResult() {
                   </div>
 
                   <div className="space-y-2">
-                    <p className="text-sm font-medium">产物与复核</p>
-                    <pre className="max-h-96 overflow-auto rounded-md border bg-muted p-3 text-xs leading-6">
+                    <p className="mono-label">产物与复核</p>
+                    <pre className="max-h-96 overflow-auto border border-border bg-muted/60 p-3 text-xs leading-6">
                       {JSON.stringify(
                         {
                           artifacts: agentState.artifacts,

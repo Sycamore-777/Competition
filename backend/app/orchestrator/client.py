@@ -5,6 +5,8 @@ from typing import Any
 
 import httpx
 
+from app.config import settings
+
 
 class UpstreamError(Exception):
     """Base for all upstream failures. Retryable by default."""
@@ -41,11 +43,17 @@ class NodeFailed(Exception):
 
 
 def _base_url() -> str:
-    return os.getenv("INTERNAL_API_BASE_URL", "http://127.0.0.1:8000")
+    return os.getenv("INTERNAL_API_BASE_URL", settings.INTERNAL_API_BASE_URL)
 
 
 def _timeout() -> float:
     return float(os.getenv("INTERNAL_API_TIMEOUT", "10"))
+
+
+def _headers() -> dict[str, str]:
+    if not settings.API_KEY:
+        return {}
+    return {"X-API-Key": settings.API_KEY}
 
 
 # FAIL_ONCE=true 让每个节点第一次调用必抛 500，用来人肉验证重试路径。
@@ -74,7 +82,7 @@ async def call_internal(
     url = f"{_base_url().rstrip('/')}{path}"
     try:
         async with httpx.AsyncClient(timeout=_timeout()) as client:
-            resp = await client.request(method, url, json=json)
+            resp = await client.request(method, url, json=json, headers=_headers())
     except httpx.TimeoutException as exc:
         raise UpstreamTimeout(step, f"timeout calling {method} {path}") from exc
     except httpx.RequestError as exc:

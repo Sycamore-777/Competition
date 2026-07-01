@@ -1,0 +1,162 @@
+{
+  "task_id": "c2ab615d-2507-4f57-8754-f8149a170d89",
+  "extracted_fields": [
+    {
+      "name": "事件编号",
+      "value": "CDM-20260820-201",
+      "unit": ""
+    },
+    {
+      "name": "交会事件编号",
+      "value": "CONJ-20260820-156",
+      "unit": ""
+    },
+    {
+      "name": "目标标识",
+      "value": "HUBBLE-SPACE-TELESCOPE",
+      "unit": ""
+    },
+    {
+      "name": "碰撞对象",
+      "value": "IRIDIUM-33-DEB",
+      "unit": ""
+    },
+    {
+      "name": "主目标 NORAD",
+      "value": "20580",
+      "unit": ""
+    },
+    {
+      "name": "副目标 NORAD",
+      "value": "33759",
+      "unit": ""
+    },
+    {
+      "name": "最近接近时间",
+      "value": "2026-08-21T07:30:51Z",
+      "unit": ""
+    },
+    {
+      "name": "最小距离",
+      "value": 98.6,
+      "unit": "m"
+    },
+    {
+      "name": "相对速度",
+      "value": 14820.4,
+      "unit": "m/s"
+    },
+    {
+      "name": "碰撞概率",
+      "value": 0.00891,
+      "unit": ""
+    },
+    {
+      "name": "参考坐标系",
+      "value": "RTN",
+      "unit": ""
+    },
+    {
+      "name": "协方差信息",
+      "value": true,
+      "unit": ""
+    }
+  ],
+  "action_recommendation": {
+    "recommendation_type": "immediate_evade",
+    "confidence": 0.92,
+    "reasoning": "人工复核已确认 CDM 校验差异可接受，继续生成报告。",
+    "matched_rules": [],
+    "multi_agent_eval": null
+  },
+  "evidence_map": [
+    {
+      "field": "事件编号",
+      "source": "cdm-app",
+      "page": 1,
+      "paragraph": 0
+    },
+    {
+      "field": "交会事件编号",
+      "source": "cdm-app",
+      "page": 1,
+      "paragraph": 0
+    },
+    {
+      "field": "目标标识",
+      "source": "cdm-app",
+      "page": 1,
+      "paragraph": 0
+    },
+    {
+      "field": "碰撞对象",
+      "source": "cdm-app",
+      "page": 1,
+      "paragraph": 0
+    },
+    {
+      "field": "主目标 NORAD",
+      "source": "cdm-app",
+      "page": 1,
+      "paragraph": 0
+    },
+    {
+      "field": "副目标 NORAD",
+      "source": "cdm-app",
+      "page": 1,
+      "paragraph": 0
+    },
+    {
+      "field": "最近接近时间",
+      "source": "cdm-app",
+      "page": 1,
+      "paragraph": 0
+    },
+    {
+      "field": "最小距离",
+      "source": "cdm-app",
+      "page": 1,
+      "paragraph": 0
+    },
+    {
+      "field": "相对速度",
+      "source": "cdm-app",
+      "page": 1,
+      "paragraph": 0
+    },
+    {
+      "field": "碰撞概率",
+      "source": "cdm-app",
+      "page": 1,
+      "paragraph": 0
+    },
+    {
+      "field": "参考坐标系",
+      "source": "cdm-app",
+      "page": 1,
+      "paragraph": 0
+    },
+    {
+      "field": "协方差信息",
+      "source": "cdm-app",
+      "page": 1,
+      "paragraph": 0
+    }
+  ],
+  "report_path": "/Users/iamnotlcb/Desktop/mineru/minerU/data/report/c2ab615d-2507-4f57-8754-f8149a170d89.json",
+  "summary": {
+    "title": "空间碰撞预警处置分析简报",
+    "event_id": "CDM-20260820-201",
+    "conclusion": "立即规避",
+    "confidence": 0.92,
+    "total_time_seconds": 60.25,
+    "generated_at": "2026-05-29T05:12:00.253256+00:00"
+  },
+  "report_markdown": "## 空间碰撞预警处置分析简报\n\n### 一、事件概览\n\n- 事件编号: CDM-20260820-201\n- 核心结论: 立即规避\n- 置信度: 0.92\n\n### 二、关键字段\n\n- 事件编号: CDM-20260820-201\n- 交会事件编号: CONJ-20260820-156\n- 目标标识: HUBBLE-SPACE-TELESCOPE\n- 碰撞对象: IRIDIUM-33-DEB\n- 主目标 NORAD: 20580\n- 副目标 NORAD: 33759\n- 最近接近时间: 2026-08-21T07:30:51Z\n- 最小距离: 98.6m\n- 相对速度: 14820.4m/s\n- 碰撞概率: 0.00891\n- 参考坐标系: RTN\n- 协方差信息: True\n\n### 三、风险与处置建议\n\n- 建议类型: immediate_evade\n- 推理摘要: 人工复核已确认 CDM 校验差异可接受，继续生成报告。\n- 暂无命中规则\n\n\n### 四、证据映射\n\n- 事件编号: 第 1 页，第 0 段\n- 交会事件编号: 第 1 页，第 0 段\n- 目标标识: 第 1 页，第 0 段\n- 碰撞对象: 第 1 页，第 0 段\n- 主目标 NORAD: 第 1 页，第 0 段\n- 副目标 NORAD: 第 1 页，第 0 段\n- 最近接近时间: 第 1 页，第 0 段\n- 最小距离: 第 1 页，第 0 段\n\n### 五、Agent 执行摘要\n\n- plan_id: plan_7331845faeff\n- tool 调用数: 4",
+  "agent_trace_summary": {
+    "plan_id": "plan_7331845faeff",
+    "tool_call_count": 4,
+    "manual_review": true,
+    "manual_review_resolution": "approved"
+  }
+}

@@ -35,7 +35,7 @@ export function EvidencePanel({ evidenceMap }: EvidencePanelProps) {
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <div className="flex justify-end">
         <Button
           variant="ghost"
@@ -54,7 +54,7 @@ export function EvidencePanel({ evidenceMap }: EvidencePanelProps) {
           {allFieldsOpen ? "全部收起" : "全部展开"}
         </Button>
       </div>
-      <div className="space-y-1">
+      <div className="space-y-2">
         {evidenceMap.map((item, idx) => {
           const itemKey = getEvidenceKey(item, idx);
           const itemOpen = openFields[itemKey] ?? openAll;
@@ -70,23 +70,33 @@ export function EvidencePanel({ evidenceMap }: EvidencePanelProps) {
                 }));
               }}
             >
-              <CollapsibleTrigger className="flex w-full items-center gap-3 rounded-lg border p-3 text-left hover:bg-accent transition-colors">
-                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground">
+              <CollapsibleTrigger className="flex w-full items-center gap-3 border border-border bg-card p-3 text-left hover:bg-secondary/40 transition-colors">
+                <span className="shrink-0 text-muted-foreground">
                   {itemOpen ? (
                     <ChevronDown className="h-4 w-4" />
                   ) : (
                     <ChevronRight className="h-4 w-4" />
                   )}
                 </span>
-                <span className="text-sm font-medium">{item.field}</span>
+                <span className="font-mono text-sm font-medium">{item.field}</span>
+                <span className="ml-auto hidden font-mono text-xs text-muted-foreground sm:inline">
+                  {item.source}
+                </span>
               </CollapsibleTrigger>
               <CollapsibleContent>
-                <div className="ml-9 mt-1 flex items-center gap-2 text-sm text-muted-foreground">
-                  <FileText className="h-4 w-4 shrink-0" />
-                  <span>
-                    来源: {item.source} | 第 {item.page} 页 | 第{" "}
-                    {item.paragraph} 段
+                <div className="ml-9 mt-2 space-y-2 border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
+                  <div className="flex items-center gap-2">
+                  <FileText className="h-4 w-4 shrink-0 text-primary" />
+                  <span className="font-mono text-xs">
+                    来源: {item.source}，第 {item.page} 页
+                    {item.paragraph > 0 ? `，第 ${item.paragraph} 段` : "，结构化抽取结果"}
                   </span>
+                  </div>
+                  {item.text && (
+                    <p className="break-words border border-border bg-background px-3 py-2 font-mono text-xs text-foreground">
+                      {item.text}
+                    </p>
+                  )}
                 </div>
               </CollapsibleContent>
             </Collapsible>
