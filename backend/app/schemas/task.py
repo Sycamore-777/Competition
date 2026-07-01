@@ -65,6 +65,7 @@ class ActionRecommendation(BaseModel):
     multi_agent_eval: MultiAgentEval | None = None
     skill_profile: dict[str, Any] | None = None
     validation_harness: dict[str, Any] | None = None
+    mineru_quality: dict[str, Any] | None = None
     plugin_status: str | None = None
     plugin_status_label: str | None = None
     plugin_error: str | None = None
@@ -84,6 +85,7 @@ class EvidenceItem(BaseModel):
     page: int
     paragraph: int
     text: str | None = None
+    confidence: float | None = None
 
 
 class ExtractedField(BaseModel):

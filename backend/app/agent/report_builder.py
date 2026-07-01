@@ -90,6 +90,7 @@ def _build_evidence_map(fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "page": int(field_evidence.get("page") or 1),
                     "paragraph": int(field_evidence.get("paragraph") or 0),
                     "text": evidence_text,
+                    "confidence": field.get("confidence"),
                 }
             )
     return evidence or MOCK_EVIDENCE_MAP
@@ -161,6 +162,11 @@ def _build_markdown(
             )
 
     harness_section = _build_harness_section(action_recommendation)
+    mineru_section = _build_mineru_quality_section(action_recommendation)
+    evidence_chain_section = _build_evidence_chain_section(
+        extracted_fields=extracted_fields,
+        action_recommendation=action_recommendation,
+    )
 
     # 缺失信息提示 (替代人工复核, 反馈给用户补充)
     missing_section = ""
@@ -199,12 +205,14 @@ def _build_markdown(
             f"- 建议类型: {_recommendation_label(action_recommendation.get('recommendation_type'))}",
             f"- 推理摘要: {action_recommendation.get('reasoning') or action_recommendation.get('reasoning_summary')}",
             *(rule_lines or ["- 暂无命中规则"]),
+            mineru_section.rstrip(),
             plugin_section.rstrip(),
             harness_section.rstrip(),
             "",
             "### 四、证据映射",
             "",
             *(evidence_lines or ["- 暂无证据映射"]),
+            evidence_chain_section.rstrip(),
             missing_section.rstrip(),
             "",
             "### 五、Agent 执行摘要",
@@ -244,3 +252,55 @@ def _build_harness_section(action_recommendation: dict[str, Any]) -> str:
             f"- {run.get('name')}: {run.get('status')}，{run.get('message')}"
         )
     return "\n".join(lines) + "\n"
+
+
+def _build_mineru_quality_section(action_recommendation: dict[str, Any]) -> str:
+    quality = action_recommendation.get("mineru_quality")
+    if not isinstance(quality, dict):
+        return ""
+    lines = [
+        "\n### MinerU 解析质量",
+        "",
+        f"- 质量等级: {quality.get('quality_grade', '未知')}",
+        f"- 字段覆盖率: {_format_ratio(quality.get('field_coverage'))}",
+        f"- 证据覆盖率: {_format_ratio(quality.get('evidence_coverage'))}",
+        f"- 恢复路径: {quality.get('recovery_summary', '未记录')}",
+    ]
+    attempts = quality.get("pipeline_attempts") or []
+    if attempts:
+        lines.append("- 解析链路: " + " -> ".join(f"{item.get('stage')}({item.get('status')})" for item in attempts))
+    return "\n".join(lines) + "\n"
+
+
+def _build_evidence_chain_section(
+    *,
+    extracted_fields: list[dict[str, Any]],
+    action_recommendation: dict[str, Any],
+) -> str:
+    if not extracted_fields:
+        return ""
+    rule_names = [
+        str(rule.get("rule_name"))
+        for rule in action_recommendation.get("matched_rules", [])
+        if rule.get("rule_name")
+    ]
+    harness = action_recommendation.get("validation_harness") or {}
+    check_names = [
+        str(run.get("name"))
+        for run in harness.get("runs", [])
+        if run.get("name")
+    ]
+    if not rule_names and not check_names:
+        return ""
+    lines = ["\n### 字段证据链", ""]
+    suffix = " -> ".join([*(rule_names or ["未命中风险规则"]), *(check_names or ["未执行 Harness"])])
+    for field in extracted_fields[:8]:
+        lines.append(f"- {field.get('name')} -> {suffix}")
+    return "\n".join(lines) + "\n"
+
+
+def _format_ratio(value: Any) -> str:
+    try:
+        return f"{float(value) * 100:.0f}%"
+    except (TypeError, ValueError):
+        return "未知"

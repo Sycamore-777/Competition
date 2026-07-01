@@ -4,7 +4,7 @@ import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import type { ActionRecommendation } from "@/types/task";
 import { RECOMMENDATION_CONFIG } from "@/constants";
-import { AlertTriangle, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileSearch, ShieldCheck } from "lucide-react";
 
 interface ActionCardProps {
   recommendation: ActionRecommendation;
@@ -32,6 +32,25 @@ function formatPhysicsStatus(value: unknown) {
   return labels[status] ?? formatPhysicsValue(value);
 }
 
+function formatPercent(value: unknown) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return "未知";
+  }
+  return `${(value * 100).toFixed(0)}%`;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function asRecords(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => !!asRecord(item))
+    : [];
+}
+
 export function ActionCard({ recommendation }: ActionCardProps) {
   const config =
     RECOMMENDATION_CONFIG[recommendation.recommendation_type] ??
@@ -44,6 +63,11 @@ export function ActionCard({ recommendation }: ActionCardProps) {
     (physicsCheck?.status === "consistent" || physicsCheck?.status === "conflict") &&
     (physicsCheck?.distance_delta_m !== undefined ||
       physicsCheck?.tca_delta_seconds !== undefined);
+  const mineruQuality = asRecord(recommendation.mineru_quality);
+  const harness = asRecord(recommendation.validation_harness);
+  const harnessSummary = asRecord(harness?.summary);
+  const harnessRuns = asRecords(harness?.runs);
+  const pipelineAttempts = asRecords(mineruQuality?.pipeline_attempts);
 
   return (
     <Card className="panel">
@@ -73,6 +97,70 @@ export function ActionCard({ recommendation }: ActionCardProps) {
           <p className="mono-label mb-1">建议理由</p>
           <p className="font-mono text-[13px] leading-6">{recommendation.reasoning}</p>
         </div>
+
+        {mineruQuality && (
+          <div className="border border-border bg-muted/40 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <FileSearch className="h-4 w-4 text-primary" />
+              <span className="font-mono text-sm font-medium">MinerU 解析质量</span>
+              <Badge variant="outline" className="font-mono">
+                等级 {String(mineruQuality.quality_grade ?? "未知")}
+              </Badge>
+              <Badge variant="outline" className="font-mono">
+                字段 {formatPercent(mineruQuality.field_coverage)}
+              </Badge>
+              <Badge variant="outline" className="font-mono">
+                证据 {formatPercent(mineruQuality.evidence_coverage)}
+              </Badge>
+            </div>
+            {Boolean(mineruQuality.recovery_summary) && (
+              <p className="mt-2 font-mono text-xs leading-5 text-muted-foreground">
+                {String(mineruQuality.recovery_summary)}
+              </p>
+            )}
+            {pipelineAttempts.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {pipelineAttempts.map((attempt, index) => (
+                  <Badge key={`${attempt.stage}-${index}`} variant="secondary" className="font-mono">
+                    {String(attempt.stage)} · {String(attempt.status)}
+                  </Badge>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {harnessRuns.length > 0 && (
+          <div className="border border-border bg-muted/40 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-accent" />
+              <span className="font-mono text-sm font-medium">Validation Harness</span>
+              <Badge variant="outline" className="font-mono">
+                {String(harnessSummary?.overall_status ?? "unknown")}
+              </Badge>
+              <span className="mono-label">
+                {String(harnessSummary?.executed_checks ?? "-")} / {String(harnessSummary?.total_checks ?? "-")} checks
+              </span>
+            </div>
+            <div className="mt-3 grid gap-px border border-border bg-border md:grid-cols-2">
+              {harnessRuns.map((run, index) => (
+                <div key={`${run.check_id}-${index}`} className="bg-card p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-mono text-xs font-medium">{String(run.name ?? run.check_id)}</p>
+                    <Badge variant="outline" className="font-mono">
+                      {String(run.status ?? "unknown")}
+                    </Badge>
+                  </div>
+                  {Boolean(run.message) && (
+                    <p className="mt-1 font-mono text-[11px] leading-5 text-muted-foreground">
+                      {String(run.message)}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {(recommendation.plugin_status || recommendation.plugin_analysis_report) && (
           <div className="border border-border bg-muted/40 p-3">

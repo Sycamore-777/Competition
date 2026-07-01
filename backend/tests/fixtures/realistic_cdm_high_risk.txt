@@ -1,0 +1,38 @@
+CCSDS CONJUNCTION DATA MESSAGE
+Originator: Space Surveillance Network / Operations Cell
+MESSAGE ID: CDM-20260614-042
+CONJUNCTION ID: CONJ-20260614-LEO-042
+CREATION_DATE: 2026-06-13T04:12:16Z
+
+The following warning is issued for an operational LEO spacecraft. The
+conjunction is expected to occur within the next planning cycle. Values below
+were copied from the source PDF table after layout recovery.
+
+OBJECT 1
+  OBJECT_NAME              : EARTH-OBS-7
+  OBJECT_DESIGNATOR        : 2024-041A
+  OBJECT1_NORAD_CAT_ID     : 48274
+
+OBJECT 2
+  OBJECT_NAME              : CZ-2D DEB
+  OBJECT_DESIGNATOR        : 1999-025QF
+  OBJECT2_NORAD_CAT_ID     : 30671
+
+CONJUNCTION GEOMETRY
+  TCA                      : 2026-06-14T09:32:10Z
+  MISS_DISTANCE            : 0.482 km
+  RELATIVE_SPEED           : 14.210 km/s
+  RELATIVE_REFERENCE_FRAME : RTN
+  COLLISION_PROBABILITY    : 1.70E-03
+  COVARIANCE_METHOD        : full 6x6 covariance supplied by operator
+
+Operator note: because Pc is above the flight dynamics screening threshold,
+the event should enter avoidance manoeuvre assessment unless independent
+orbit validation reports a data conflict.
+
+EARTH-OBS-7
+1 48274U 21035A   26165.25000000  .00002111  00000-0  10270-3 0  9991
+2 48274  97.4201 244.1275 0010312  88.3321 271.9088 15.20511287284017
+CZ-2D DEB
+1 30671U 99025C   26165.25000000  .00001231  00000-0  72250-4 0  9996
+2 30671  98.7314 243.7051 0027720 156.9253 203.3260 15.09628421492135

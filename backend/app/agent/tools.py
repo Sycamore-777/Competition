@@ -8,6 +8,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from app.agent.domain_skill import CollisionWarningSkill, load_collision_warning_skill
+from app.agent.mineru_quality import build_mineru_quality_profile
 from app.agent.prompts import CDM_EXTRACTION_SYSTEM_PROMPT, CDM_EXTRACTION_USER_PROMPT
 from app.agent.policy import FIELD_ALIASES
 from app.agent.report_builder import build_report
@@ -57,23 +58,38 @@ class AgentTools:
             tle_sets = _extract_tles_from_input_files(input_files)
             if tle_sets:
                 cdm_clean["tle_sets"] = tle_sets
+            summary = {
+                "source": "cdm-app",
+                "parse_status": cdm_result.get("parse_status"),
+                "field_count": len(cdm_clean),
+                "extractor_source": cdm_result.get("extractor_source"),
+                "pages": cdm_result.get("pages"),
+            }
+            mineru_quality = build_mineru_quality_profile(
+                parse_summary=summary,
+                cdm_clean=cdm_clean,
+                fields=_cdm_clean_to_fields(cdm_clean),
+                skill=self.skill,
+            )
             return {
                 "doc_id": cdm_result.get("cdm_app_task_id") or cdm_result.get("task_id"),
                 "pages": None,
                 "parsed_document_ref": cdm_result.get("cdm_app_task_id") or cdm_result.get("task_id"),
-                "summary": {
-                    "source": "cdm-app",
-                    "parse_status": cdm_result.get("parse_status"),
-                    "field_count": len(cdm_clean),
-                    "extractor_source": cdm_result.get("extractor_source"),
-                },
-                "warnings": [],
+                "summary": summary,
+                "mineru_quality": mineru_quality,
+                "warnings": cdm_result.get("warnings", []),
                 "cdm_clean": cdm_clean,
                 "cdm_app_task_id": cdm_result.get("cdm_app_task_id"),
                 "llm_usage": cdm_result.get("llm_usage"),
             }
         text_result = _try_parse_text_inputs(task_id, input_files)
         if text_result:
+            text_result["mineru_quality"] = build_mineru_quality_profile(
+                parse_summary=text_result.get("summary", {}),
+                cdm_clean=text_result.get("cdm_clean", {}),
+                fields=_cdm_clean_to_fields(text_result.get("cdm_clean", {})),
+                skill=self.skill,
+            )
             return text_result
         try:
             data = await self.client.post(
@@ -89,14 +105,25 @@ class AgentTools:
             )
         except Exception:
             data = {"doc_id": MOCK_PARSED_DOCUMENT["doc_id"], "pages": len(MOCK_PARSED_DOCUMENT["pages"])}
+        summary = {
+            "text_blocks": sum(len(page.get("paragraphs", [])) for page in MOCK_PARSED_DOCUMENT["pages"]),
+            "tables": sum(len(page.get("tables", [])) for page in MOCK_PARSED_DOCUMENT["pages"]),
+            "source": "internal-parser",
+            "parse_status": "fallback",
+            "extractor_source": "PyMuPDF fallback",
+            "pages": data.get("pages", len(MOCK_PARSED_DOCUMENT["pages"])),
+        }
         return {
             "doc_id": data.get("doc_id", MOCK_PARSED_DOCUMENT["doc_id"]),
             "pages": data.get("pages", len(MOCK_PARSED_DOCUMENT["pages"])),
             "parsed_document_ref": data.get("doc_id", MOCK_PARSED_DOCUMENT["doc_id"]),
-            "summary": {
-                "text_blocks": sum(len(page.get("paragraphs", [])) for page in MOCK_PARSED_DOCUMENT["pages"]),
-                "tables": sum(len(page.get("tables", [])) for page in MOCK_PARSED_DOCUMENT["pages"]),
-            },
+            "summary": summary,
+            "mineru_quality": build_mineru_quality_profile(
+                parse_summary=summary,
+                cdm_clean={},
+                fields=[],
+                skill=self.skill,
+            ),
             "warnings": data.get("warnings", []),
         }
 
@@ -168,6 +195,12 @@ class AgentTools:
         recommendation = _rule_based_recommendation(fields, self.skill)
         recommendation["skill_profile"] = self.skill.summary()
         recommendation["validation_harness"] = harness_report
+        mineru_quality = (
+            context.get("parsed_document", {}).get("mineru_quality")
+            or context.get("extracted_fields", {}).get("mineru_quality")
+        )
+        if mineru_quality:
+            recommendation["mineru_quality"] = mineru_quality
 
         validation = cdm_schema_run.get("output") if cdm_schema_run else None
         if isinstance(validation, dict):
@@ -358,7 +391,7 @@ def _extract_cdm_from_text_regex(text: str, *, source: str = "text-input") -> di
     message_id = _first_match(compact, r"\b(CDM-\d{8}-\d+)\b")
     if message_id:
         cdm["message_id"] = message_id
-    conjunction_id = _first_match(compact, r"\b(CONJ-\d{8}-\d+)\b")
+    conjunction_id = _first_match(compact, r"\b(CONJ-[A-Z0-9-]+)\b")
     if conjunction_id:
         cdm["conjunction_id"] = conjunction_id
 
@@ -366,6 +399,24 @@ def _extract_cdm_from_text_regex(text: str, *, source: str = "text-input") -> di
     if quoted_pair:
         cdm["primary_object_name"] = quoted_pair.group(1)
         cdm["secondary_object_name"] = quoted_pair.group(2)
+
+    object1 = re.search(r"OBJECT\s*1.*?OBJECT_NAME\s*[:：]\s*([^\r\n]+).*?OBJECT1_NORAD_CAT_ID\s*[:：]\s*(\d+)", text, re.I | re.S)
+    object2 = re.search(r"OBJECT\s*2.*?OBJECT_NAME\s*[:：]\s*([^\r\n]+).*?OBJECT2_NORAD_CAT_ID\s*[:：]\s*(\d+)", text, re.I | re.S)
+    if object1:
+        cdm["primary_object_name"] = object1.group(1).strip()
+        cdm["primary_norad_id"] = object1.group(2).strip()
+    if object2:
+        cdm["secondary_object_name"] = object2.group(1).strip()
+        cdm["secondary_norad_id"] = object2.group(2).strip()
+
+    chinese_primary = re.search(r"主目标[:：]([^，。]+)，NORAD编号(\d+)", dense)
+    chinese_secondary = re.search(r"(?:交会目标|碰撞对象)[:：]([^，。]+)，NORAD编号(\d+)", dense)
+    if chinese_primary:
+        cdm.setdefault("primary_object_name", chinese_primary.group(1).strip())
+        cdm.setdefault("primary_norad_id", chinese_primary.group(2).strip())
+    if chinese_secondary:
+        cdm.setdefault("secondary_object_name", chinese_secondary.group(1).strip())
+        cdm.setdefault("secondary_norad_id", chinese_secondary.group(2).strip())
 
     norad_pairs = re.findall(
         r"NORAD编号为(\d+)的(?:空间碎片|碎片|测试卫星|卫星|目标)?([A-Z][A-Z0-9-]+)",
@@ -383,26 +434,36 @@ def _extract_cdm_from_text_regex(text: str, *, source: str = "text-input") -> di
         cdm["tca_utc"] = tca
 
     distance_match = re.search(r"(?:最近距离|最近接近距离|最小距离)[^0-9]*(\d+(?:\.\d+)?)(米|m|km|公里)", dense, re.I)
+    if not distance_match:
+        distance_match = re.search(r"MISS_DISTANCE\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(m|km)", compact, re.I)
     if distance_match:
         value = float(distance_match.group(1))
         unit = distance_match.group(2).lower()
         cdm["miss_distance_m"] = round(value * 1000, 3) if unit in {"km", "公里"} else value
 
-    speed_match = re.search(r"相对速度[^0-9]*(\d+(?:\.\d+)?)(?:米/秒|m/s)", dense, re.I)
+    speed_match = re.search(r"相对速度[^0-9]*(\d+(?:\.\d+)?)(米/秒|m/s|km/s)", dense, re.I)
+    if not speed_match:
+        speed_match = re.search(r"RELATIVE_SPEED\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(m/s|km/s)", compact, re.I)
     if speed_match:
-        cdm["relative_speed_mps"] = float(speed_match.group(1))
+        speed = float(speed_match.group(1))
+        unit = speed_match.group(2).lower()
+        cdm["relative_speed_mps"] = round(speed * 1000, 3) if unit == "km/s" else speed
 
     probability = _first_match(dense, r"碰撞概率[^0-9]*(\d+(?:\.\d+)?(?:e[+-]?\d+)?)")
+    if not probability:
+        probability = _first_match(compact, r"COLLISION_PROBABILITY\s*[:=]?\s*(\d+(?:\.\d+)?(?:e[+-]?\d+)?)")
     if probability:
         cdm["collision_probability"] = float(probability)
 
     reference_frame = _first_match(dense, r"采用([A-Z0-9/_-]+)相对?坐标?参考系")
     if not reference_frame:
         reference_frame = _first_match(dense, r"参考系[^A-Z0-9]*([A-Z0-9/_-]+)")
+    if not reference_frame:
+        reference_frame = _first_match(compact, r"RELATIVE_REFERENCE_FRAME\s*[:=]?\s*([A-Z0-9/_-]+)")
     if reference_frame:
         cdm["reference_frame"] = reference_frame
 
-    if "协方差" in dense:
+    if "协方差" in dense or "COVARIANCE" in compact.upper():
         cdm["covariance_present"] = "不包含协方差" not in dense and "无协方差" not in dense
 
     tle_sets = _extract_tle_sets(text, source=source)
@@ -543,6 +604,9 @@ def _parse_chinese_utc_time(text: str) -> str | None:
     if match:
         year, month, day, hour, minute, second = [int(part) for part in match.groups()]
         return f"{year:04d}-{month:02d}-{day:02d}T{hour:02d}:{minute:02d}:{second:02d}Z"
+    iso = _first_match(text, r"TCA[:：]?\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)")
+    if iso:
+        return iso
     iso = _first_match(text, r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)")
     return iso
 

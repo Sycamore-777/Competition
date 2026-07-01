@@ -124,6 +124,7 @@ export interface ActionRecommendation {
   multi_agent_eval: MultiAgentEval | null;
   skill_profile?: Record<string, unknown> | null;
   validation_harness?: Record<string, unknown> | null;
+  mineru_quality?: Record<string, unknown> | null;
   plugin_status?: string | null;
   plugin_status_label?: string | null;
   plugin_error?: string | null;
@@ -143,6 +144,7 @@ export interface EvidenceItem {
   page: number;
   paragraph: number;
   text?: string | null;
+  confidence?: number | null;
 }
 
 export interface MissingInfoWarning {

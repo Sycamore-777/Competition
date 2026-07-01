@@ -15,6 +15,13 @@ interface EvidencePanelProps {
 const getEvidenceKey = (item: EvidenceItem, idx: number) =>
   `${item.field}-${idx}`;
 
+function formatConfidence(value: number | null | undefined) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return null;
+  }
+  return `${(value * 100).toFixed(0)}%`;
+}
+
 export function EvidencePanel({ evidenceMap }: EvidencePanelProps) {
   const [openAll, setOpenAll] = useState(false);
   const [openFields, setOpenFields] = useState<Record<string, boolean>>({});
@@ -79,6 +86,11 @@ export function EvidencePanel({ evidenceMap }: EvidencePanelProps) {
                   )}
                 </span>
                 <span className="font-mono text-sm font-medium">{item.field}</span>
+                {formatConfidence(item.confidence) && (
+                  <span className="hidden border border-border px-2 py-0.5 font-mono text-[11px] text-primary sm:inline">
+                    置信度 {formatConfidence(item.confidence)}
+                  </span>
+                )}
                 <span className="ml-auto hidden font-mono text-xs text-muted-foreground sm:inline">
                   {item.source}
                 </span>
