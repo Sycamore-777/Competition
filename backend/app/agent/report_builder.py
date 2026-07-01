@@ -160,6 +160,8 @@ def _build_markdown(
                 f"- TCA 差异: {physics_check.get('tca_delta_seconds')} s\n"
             )
 
+    harness_section = _build_harness_section(action_recommendation)
+
     # 缺失信息提示 (替代人工复核, 反馈给用户补充)
     missing_section = ""
     missing_info = summary.get("missing_info") if isinstance(summary, dict) else None
@@ -198,6 +200,7 @@ def _build_markdown(
             f"- 推理摘要: {action_recommendation.get('reasoning') or action_recommendation.get('reasoning_summary')}",
             *(rule_lines or ["- 暂无命中规则"]),
             plugin_section.rstrip(),
+            harness_section.rstrip(),
             "",
             "### 四、证据映射",
             "",
@@ -219,3 +222,25 @@ def _physics_status_label(status: Any) -> str:
         "unavailable": "不可用",
         "insufficient_data": "数据不足",
     }.get(str(status or ""), str(status or "未知"))
+
+
+def _build_harness_section(action_recommendation: dict[str, Any]) -> str:
+    harness = action_recommendation.get("validation_harness")
+    if not isinstance(harness, dict):
+        return ""
+    summary = harness.get("summary") or {}
+    runs = harness.get("runs") or []
+    if not runs:
+        return ""
+    skill = action_recommendation.get("skill_profile") or harness.get("skill_profile") or {}
+    lines = [
+        "\n### Skill / Harness 校验摘要",
+        "",
+        f"- Skill: {skill.get('name', 'collision-warning')} ({skill.get('version', 'unknown')})",
+        f"- Harness 状态: {summary.get('overall_status', 'unknown')}",
+    ]
+    for run in runs:
+        lines.append(
+            f"- {run.get('name')}: {run.get('status')}，{run.get('message')}"
+        )
+    return "\n".join(lines) + "\n"

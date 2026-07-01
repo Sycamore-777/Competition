@@ -4,12 +4,15 @@ import os
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from importlib.util import find_spec
 
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def load_module(path: Path, name: str):
+    if path.name == "collision_agent_with_physics.py" and find_spec("sgp4") is None:
+        raise unittest.SkipTest("sgp4 optional dependency is not installed in this environment")
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None

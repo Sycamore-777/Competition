@@ -7,10 +7,12 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from app.agent.domain_skill import CollisionWarningSkill, load_collision_warning_skill
 from app.agent.prompts import CDM_EXTRACTION_SYSTEM_PROMPT, CDM_EXTRACTION_USER_PROMPT
 from app.agent.policy import FIELD_ALIASES
 from app.agent.report_builder import build_report
 from app.agent.tool_client import ToolClient
+from app.agent.validation_harness import ValidationHarness
 from app.config import settings
 from app.models.task import Task
 from app.utils.mock_data import MOCK_PARSED_DOCUMENT
@@ -22,13 +24,15 @@ PLUGIN_STATUS_LABELS = {
     "unavailable": "不可用",
     "failed": "调用失败",
     "not_used": "未启用",
+    "skipped": "未执行",
 }
 
 
 class AgentTools:
-    def __init__(self, db: Session, client: ToolClient | None = None):
+    def __init__(self, db: Session, client: ToolClient | None = None, skill: CollisionWarningSkill | None = None):
         self.db = db
         self.client = client or ToolClient()
+        self.skill = skill or load_collision_warning_skill()
 
     async def get_task_context(self, task_id: str) -> dict[str, Any]:
         task = self.db.query(Task).filter(Task.id == task_id).first()
@@ -100,7 +104,7 @@ class AgentTools:
         cdm_clean = context.get("parsed_document", {}).get("cdm_clean")
         if cdm_clean:
             fields = _cdm_clean_to_fields(cdm_clean)
-            missing = _missing_cdm_key_fields(cdm_clean)
+            missing = _missing_cdm_key_fields(cdm_clean, self.skill)
             return {
                 "fields": fields,
                 "missing_fields": missing,
@@ -156,50 +160,33 @@ class AgentTools:
     async def recommend_action(self, task_id: str, context: dict[str, Any]) -> dict[str, Any]:
         cdm_clean = context.get("extracted_fields", {}).get("cdm_clean") or context.get("parsed_document", {}).get("cdm_clean")
         fields = _fields_with_cdm_clean_fallback(context.get("extracted_fields", {}).get("fields", []), cdm_clean)
-        validation = await self.client.validate_cdm(cdm_clean or {})
-        field_map = _field_map(fields)
-        distance_item = _field_item(fields, "最小距离")
-        # A5: 不再使用伪造默认数据. 关键字段缺失时跳过物理校验插件, 仅用规则生成建议.
-        conjunction_id = field_map.get("事件编号") or field_map.get("交会事件编号") or f"EVT-{task_id[:8]}"
-        primary_norad = field_map.get("主目标 NORAD") or field_map.get("primary_norad_id")
-        secondary_norad = field_map.get("副目标 NORAD") or field_map.get("secondary_norad_id")
-        tca_utc = field_map.get("最近接近时间") or field_map.get("tca")
-        miss_distance = field_map.get("最小距离") or field_map.get("miss_distance")
-        collision_probability = field_map.get("碰撞概率") or field_map.get("collision_probability")
-        plugin_skipped_reason: str | None = None
-        plugin_data: dict[str, Any] | None = None
-        if not (primary_norad and secondary_norad and tca_utc):
-            plugin_skipped_reason = "缺少 NORAD 编号或 TCA, 跳过物理校验插件, 请补充相关字段后重新分析"
-        else:
-            plugin_payload = {
-                "conjunction_id": conjunction_id,
-                "primary_norad_id": primary_norad,
-                "secondary_norad_id": secondary_norad,
-                "tca_utc": tca_utc,
-                "miss_distance": miss_distance,
-                "miss_distance_unit": distance_item.get("unit") if distance_item else "m",
-                "collision_probability": collision_probability,
-            }
-            if cdm_clean and cdm_clean.get("tle_sets"):
-                plugin_payload["tles"] = cdm_clean.get("tle_sets")
-            plugin_data = await self.client.plugin_disposal(task_id, plugin_payload)
-        # 直接使用本地规则推荐 (外部 validator 调用相同的 _rule_based_recommendation, 无附加价值, 且存在 payload 封装不匹配问题)
-        recommendation = _rule_based_recommendation(fields)
-        if validation:
+        harness_report = await ValidationHarness(self.client, self.skill).run(task_id, cdm_clean or {}, fields)
+        cdm_schema_run = _harness_run(harness_report, "cdm_schema")
+        sgp4_run = _harness_run(harness_report, "sgp4_physics")
+
+        # 直接使用本地规则推荐. Skill profile 提供阈值与规则名, 让风险口径可配置.
+        recommendation = _rule_based_recommendation(fields, self.skill)
+        recommendation["skill_profile"] = self.skill.summary()
+        recommendation["validation_harness"] = harness_report
+
+        validation = cdm_schema_run.get("output") if cdm_schema_run else None
+        if isinstance(validation, dict):
             recommendation["cdm_validation"] = validation
             if not validation.get("valid"):
                 recommendation["reasoning"] = (
                     f"{recommendation.get('reasoning', '')} CDM 校验发现 "
                     f"{len(validation.get('error_list') or [])} 个问题，已在报告中标注，任务继续完成。"
                 )
-        if plugin_skipped_reason:
+
+        plugin_data = sgp4_run.get("output") if sgp4_run else None
+        if sgp4_run and sgp4_run.get("status") == "skipped":
             recommendation["plugin_status"] = "skipped"
             recommendation["plugin_status_label"] = _plugin_status_label("skipped")
-            recommendation["plugin_error"] = plugin_skipped_reason
+            recommendation["plugin_error"] = sgp4_run.get("message")
             recommendation["reasoning"] = (
-                f"{recommendation.get('reasoning', '')} {plugin_skipped_reason}。"
+                f"{recommendation.get('reasoning', '')} {sgp4_run.get('message')}。"
             )
-        elif plugin_data and plugin_data.get("analysis_report"):
+        elif isinstance(plugin_data, dict) and plugin_data.get("analysis_report"):
             recommendation["plugin_analysis_report"] = plugin_data["analysis_report"]
             recommendation["plugin_llm_usage"] = plugin_data.get("llm_usage") or []
             recommendation["plugin_status"] = "completed"
@@ -208,9 +195,9 @@ class AgentTools:
             recommendation["plugin_final_suggestion"] = plugin_data.get("final_suggestion")
             recommendation["plugin_commander_summary"] = plugin_data.get("commander_summary")
             recommendation["plugin_llm_error"] = plugin_data.get("llm_error")
-            recommendation = _reconcile_plugin_physics(recommendation)
+            recommendation = _reconcile_plugin_physics(recommendation, self.skill)
             recommendation["reasoning"] = f"{recommendation.get('reasoning', '')} 已结合物理校验插件输出。"
-        if plugin_data and plugin_data.get("_plugin_status") and plugin_data.get("_plugin_status") != "completed":
+        if isinstance(plugin_data, dict) and plugin_data.get("_plugin_status") and plugin_data.get("_plugin_status") != "completed":
             recommendation["plugin_status"] = plugin_data.get("_plugin_status")
             recommendation["plugin_error"] = plugin_data.get("_plugin_error")
             recommendation["plugin_status_label"] = _plugin_status_label(plugin_data.get("_plugin_status"))
@@ -257,13 +244,20 @@ def _field_map(fields: list[dict[str, Any]]) -> dict[str, Any]:
     return {str(field.get("name")): field.get("value") for field in fields}
 
 
-def _field_item(fields: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
-    target = FIELD_ALIASES.get(name, name)
+def _field_item(fields: list[dict[str, Any]], name: str, skill: CollisionWarningSkill | None = None) -> dict[str, Any] | None:
+    aliases = _field_aliases(skill)
+    target = aliases.get(name, name)
     for field in fields:
         field_name = str(field.get("name"))
-        if field_name == name or FIELD_ALIASES.get(field_name, field_name) == target:
+        if field_name == name or aliases.get(field_name, field_name) == target:
             return field
     return None
+
+
+def _field_aliases(skill: CollisionWarningSkill | None = None) -> dict[str, str]:
+    if skill:
+        return {**FIELD_ALIASES, **skill.field_aliases}
+    return FIELD_ALIASES
 
 
 def _as_float(value: Any) -> float | None:
@@ -553,9 +547,11 @@ def _parse_chinese_utc_time(text: str) -> str | None:
     return iso
 
 
-def _rule_based_recommendation(fields: list[dict[str, Any]]) -> dict[str, Any]:
-    probability_item = _field_item(fields, "碰撞概率")
-    distance_item = _field_item(fields, "最小距离")
+def _rule_based_recommendation(fields: list[dict[str, Any]], skill: CollisionWarningSkill | None = None) -> dict[str, Any]:
+    skill = skill or load_collision_warning_skill()
+    thresholds = skill.risk_thresholds
+    probability_item = _field_item(fields, "碰撞概率", skill)
+    distance_item = _field_item(fields, "最小距离", skill)
     probability = _as_float(probability_item.get("value") if probability_item else None)
     distance_m = _distance_to_meters(
         distance_item.get("value") if distance_item else None,
@@ -563,48 +559,52 @@ def _rule_based_recommendation(fields: list[dict[str, Any]]) -> dict[str, Any]:
     )
 
     matched_rules = []
-    high_probability = probability is not None and probability >= 1e-3
-    warning_probability = probability is not None and probability >= 1e-4
-    close_distance = distance_m is not None and distance_m <= 500
-    warning_distance = distance_m is not None and distance_m <= 1000
+    high_probability = probability is not None and probability >= thresholds.high_probability
+    warning_probability = probability is not None and probability >= thresholds.warning_probability
+    close_distance = distance_m is not None and distance_m <= thresholds.close_distance_m
+    warning_distance = distance_m is not None and distance_m <= thresholds.warning_distance_m
 
     if high_probability:
+        rule = skill.rule("R-001")
         matched_rules.append(
             {
                 "rule_id": "R-001",
-                "rule_name": "高概率阈值规则",
-                "condition": "Pc >= 1e-3",
-                "threshold": "1e-3",
+                "rule_name": rule.get("rule_name", "高概率阈值规则"),
+                "condition": rule.get("condition", "Pc >= high_probability"),
+                "threshold": _format_probability(thresholds.high_probability),
                 "actual": _format_probability(probability),
             }
         )
     elif warning_probability:
+        rule = skill.rule("R-002")
         matched_rules.append(
             {
                 "rule_id": "R-002",
-                "rule_name": "概率预警规则",
-                "condition": "Pc >= 1e-4",
-                "threshold": "1e-4",
+                "rule_name": rule.get("rule_name", "概率预警规则"),
+                "condition": rule.get("condition", "Pc >= warning_probability"),
+                "threshold": _format_probability(thresholds.warning_probability),
                 "actual": _format_probability(probability),
             }
         )
     if close_distance:
+        rule = skill.rule("R-003")
         matched_rules.append(
             {
                 "rule_id": "R-003",
-                "rule_name": "近距离接近规则",
-                "condition": "D <= 500m",
-                "threshold": "500 m",
+                "rule_name": rule.get("rule_name", "近距离接近规则"),
+                "condition": rule.get("condition", "D <= close_distance_m"),
+                "threshold": _format_distance(thresholds.close_distance_m),
                 "actual": _format_distance(distance_m),
             }
         )
     elif warning_distance:
+        rule = skill.rule("R-004")
         matched_rules.append(
             {
                 "rule_id": "R-004",
-                "rule_name": "安全包络预警规则",
-                "condition": "D <= 1km",
-                "threshold": "1.0 km",
+                "rule_name": rule.get("rule_name", "安全包络预警规则"),
+                "condition": rule.get("condition", "D <= warning_distance_m"),
+                "threshold": _format_distance(thresholds.warning_distance_m),
                 "actual": _format_distance(distance_m),
             }
         )
@@ -658,7 +658,8 @@ def _fields_with_cdm_clean_fallback(fields: list[dict[str, Any]], cdm_clean: dic
     return merged
 
 
-def _reconcile_plugin_physics(recommendation: dict[str, Any]) -> dict[str, Any]:
+def _reconcile_plugin_physics(recommendation: dict[str, Any], skill: CollisionWarningSkill | None = None) -> dict[str, Any]:
+    skill = skill or load_collision_warning_skill()
     physics_check = recommendation.get("plugin_physics_check") or {}
     if physics_check.get("status") != "conflict":
         return recommendation
@@ -669,9 +670,12 @@ def _reconcile_plugin_physics(recommendation: dict[str, Any]) -> dict[str, Any]:
     tca_delta = physics_check.get("tca_delta_seconds")
     conflict_rule = {
         "rule_id": "R-PHY-001",
-        "rule_name": "物理校验一致性规则",
-        "condition": "用户 TLE SGP4 与外部 CDM 差异超过阈值",
-        "threshold": "距离倍率 >= 10 或 TCA 差异 >= 300s",
+        "rule_name": skill.rule("R-PHY-001").get("rule_name", "物理校验一致性规则"),
+        "condition": "可扩展校验 Harness 检测到轨道/观测数据与外部 CDM 差异超过阈值",
+        "threshold": (
+            f"距离倍率 >= {skill.risk_thresholds.physics_distance_ratio:g} "
+            f"或 TCA 差异 >= {skill.risk_thresholds.physics_tca_delta_seconds:g}s"
+        ),
         "actual": f"距离差 {distance_delta} m，TCA差 {tca_delta} s",
     }
     matched_rules = list(reconciled.get("matched_rules") or [])
@@ -707,6 +711,13 @@ def _plugin_error_hint(error: str | None) -> str:
     if "timeout" in error.lower():
         return "调用超时，"
     return f"错误信息：{error}，"
+
+
+def _harness_run(harness_report: dict[str, Any], check_id: str) -> dict[str, Any]:
+    for run in harness_report.get("runs") or []:
+        if run.get("check_id") == check_id:
+            return run
+    return {}
 
 
 def _cdm_clean_to_fields(cdm: dict[str, Any]) -> list[dict[str, Any]]:
@@ -746,8 +757,9 @@ def _cdm_clean_to_fields(cdm: dict[str, Any]) -> list[dict[str, Any]]:
     return fields
 
 
-def _missing_cdm_key_fields(cdm: dict[str, Any]) -> list[str]:
-    required = [
+def _missing_cdm_key_fields(cdm: dict[str, Any], skill: CollisionWarningSkill | None = None) -> list[str]:
+    skill = skill or load_collision_warning_skill()
+    required = skill.required_cdm_keys or [
         "primary_object_name",
         "secondary_object_name",
         "tca_utc",

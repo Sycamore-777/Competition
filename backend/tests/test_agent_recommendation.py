@@ -2,6 +2,7 @@ import unittest
 import importlib.util
 from pathlib import Path
 from unittest.mock import patch
+from importlib.util import find_spec
 
 
 class AgentRecommendationTests(unittest.IsolatedAsyncioTestCase):
@@ -28,10 +29,18 @@ class AgentRecommendationTests(unittest.IsolatedAsyncioTestCase):
                 "extracted_fields": {
                     "fields": [
                         {"name": "事件编号", "value": "CDM-1", "unit": ""},
+                        {"name": "主目标 NORAD", "value": "30671", "unit": ""},
+                        {"name": "副目标 NORAD", "value": "43210", "unit": ""},
+                        {"name": "最近接近时间", "value": "2026-04-23T11:45:00Z", "unit": ""},
                         {"name": "最小距离", "value": 842.5, "unit": "m"},
                         {"name": "碰撞概率", "value": 0.00018, "unit": ""},
                     ],
-                    "cdm_clean": {"message_id": "CDM-1"},
+                    "cdm_clean": {
+                        "message_id": "CDM-1",
+                        "primary_norad_id": "30671",
+                        "secondary_norad_id": "43210",
+                        "tca_utc": "2026-04-23T11:45:00Z",
+                    },
                 }
             },
         )
@@ -41,6 +50,7 @@ class AgentRecommendationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("物理校验插件不可用", recommendation["reasoning"])
         self.assertIn("连接失败或服务未启动", recommendation["reasoning"])
         self.assertNotIn("unavailable", recommendation["reasoning"])
+        self.assertEqual(recommendation["validation_harness"]["summary"]["overall_status"], "degraded")
 
     async def test_rule_based_recommendation_does_not_use_mock_values(self):
         from app.agent.tools import AgentTools
@@ -381,6 +391,9 @@ TEST-SAT-A
         self.assertIn("请抽取", messages[1]["content"])
 
     async def test_exact_text_input_physics_conflict_keeps_report_conclusion_consistent(self):
+        if find_spec("sgp4") is None:
+            self.skipTest("sgp4 optional dependency is not installed in this environment")
+
         from app.agent.report_builder import build_report
         from app.agent.tools import AgentTools, _cdm_clean_to_fields, _extract_cdm_from_text
 

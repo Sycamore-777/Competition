@@ -1,7 +1,15 @@
 import sys
+import logging
 from pathlib import Path
 
-from loguru import logger
+try:
+    from loguru import logger
+except ImportError:
+    logger = logging.getLogger("collision-warning-agent")
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)s | %(name)s:%(funcName)s - %(message)s",
+    )
 
 from app.config import settings
 
@@ -17,6 +25,9 @@ def _stdout_sink():
 
 
 def setup_logger() -> None:
+    if not hasattr(logger, "remove"):
+        return
+
     log_dir = settings.LOG_DIR
     log_dir.mkdir(parents=True, exist_ok=True)
 

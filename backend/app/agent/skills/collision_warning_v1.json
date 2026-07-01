@@ -1,0 +1,105 @@
+{
+  "profile_id": "collision-warning/cdm-v1",
+  "name": "空间碰撞预警处置 Skill",
+  "version": "1.0",
+  "domain": "space_conjunction_warning",
+  "purpose": "将 CDM 预警消息转化为可解释、可追溯、可复核的处置建议。",
+  "mineru": {
+    "role": "PDF 文档理解入口",
+    "pipeline": [
+      "MinerU API",
+      "magic-pdf CLI txt/auto/ocr",
+      "PyMuPDF fallback"
+    ],
+    "value": "将版式复杂的 CDM PDF 转换为可抽取文本，为后续 LLM/正则抽取提供可靠输入。"
+  },
+  "fields": {
+    "required_cdm_keys": [
+      "primary_object_name",
+      "secondary_object_name",
+      "tca_utc",
+      "miss_distance_m",
+      "collision_probability"
+    ],
+    "aliases": {
+      "目标标识": "primary_object",
+      "碰撞对象": "secondary_object",
+      "最近接近时间": "tca",
+      "最小距离": "miss_distance",
+      "碰撞概率": "collision_probability"
+    }
+  },
+  "risk_policy": {
+    "thresholds": {
+      "high_probability": 0.001,
+      "warning_probability": 0.0001,
+      "close_distance_m": 500,
+      "warning_distance_m": 1000,
+      "physics_distance_ratio": 10,
+      "physics_tca_delta_seconds": 300
+    },
+    "rules": {
+      "R-001": {
+        "rule_name": "高概率阈值规则",
+        "condition": "Pc >= high_probability",
+        "recommendation": "immediate_evade"
+      },
+      "R-002": {
+        "rule_name": "概率预警规则",
+        "condition": "Pc >= warning_probability",
+        "recommendation": "orbit_maintain"
+      },
+      "R-003": {
+        "rule_name": "近距离接近规则",
+        "condition": "D <= close_distance_m",
+        "recommendation": "immediate_evade"
+      },
+      "R-004": {
+        "rule_name": "安全包络预警规则",
+        "condition": "D <= warning_distance_m",
+        "recommendation": "orbit_maintain"
+      },
+      "R-PHY-001": {
+        "rule_name": "物理校验一致性规则",
+        "condition": "validation_harness.sgp4_or_future_orbit_check = conflict",
+        "recommendation": "data_conflict_review"
+      }
+    }
+  },
+  "validation_harness": {
+    "checks": [
+      {
+        "id": "cdm_schema",
+        "name": "CDM schema 校验",
+        "type": "cdm_app_validate",
+        "required": false
+      },
+      {
+        "id": "sgp4_physics",
+        "name": "SGP4 物理一致性校验",
+        "type": "plugin_disposal",
+        "required": false,
+        "requires": [
+          "primary_norad_id",
+          "secondary_norad_id",
+          "tca_utc"
+        ],
+        "conflict_rule_id": "R-PHY-001"
+      }
+    ],
+    "extension_points": [
+      "precision_ephemeris",
+      "radar_observation",
+      "optical_observation",
+      "covariance_consistency",
+      "operator_constraints"
+    ]
+  },
+  "presentation": {
+    "trust_levels": [
+      "A: 字段完整、规则命中、校验一致、证据完整",
+      "B: 字段完整但校验缺失或证据粒度一般",
+      "C: 字段缺失或校验冲突，需要复核"
+    ]
+  }
+}

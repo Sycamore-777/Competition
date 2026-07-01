@@ -122,6 +122,8 @@ export interface ActionRecommendation {
   reasoning: string;
   matched_rules: MatchedRule[];
   multi_agent_eval: MultiAgentEval | null;
+  skill_profile?: Record<string, unknown> | null;
+  validation_harness?: Record<string, unknown> | null;
   plugin_status?: string | null;
   plugin_status_label?: string | null;
   plugin_error?: string | null;
@@ -129,7 +131,10 @@ export interface ActionRecommendation {
   plugin_physics_check?: Record<string, unknown> | null;
   plugin_final_suggestion?: string | null;
   plugin_commander_summary?: string | null;
+  plugin_llm_usage?: Array<Record<string, unknown>> | null;
   plugin_llm_error?: string | null;
+  manual_review_required?: boolean;
+  manual_review_reason?: string | null;
 }
 
 export interface EvidenceItem {

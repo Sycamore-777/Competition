@@ -544,6 +544,17 @@ class AgentRunner:
             })
         return {"warnings": warnings} if warnings else None
 
+    def _manual_review_reason(self, context: dict[str, Any]) -> dict[str, Any] | None:
+        """Only an explicit action-level review flag blocks the task."""
+        action = context.get("action_recommendation") or {}
+        if action.get("manual_review_required"):
+            return {
+                "reason": action.get("manual_review_reason") or "处置建议置信度不足",
+                "confidence": action.get("confidence"),
+                "recommendation_type": action.get("recommendation_type"),
+            }
+        return None
+
     async def _finalize(self, task_id: str, payload: FinalizePayload) -> None:
         task = self._get_task(task_id)
         statuses = json.loads(task.step_statuses) if task.step_statuses else {}
