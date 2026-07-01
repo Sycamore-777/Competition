@@ -87,6 +87,46 @@ FENGYUN-1C-DEB 将与 NOR AD 编号为 43210 的卫星 TEST-SAT-A 在 2026 年 4
         self.assertEqual(field_map["碰撞概率"], 0.00018)
         self.assertEqual(field_map["参考坐标系"], "RTN")
         self.assertEqual(extracted["missing_fields"], [])
+        self.assertNotIn("mineru_quality", parsed)
+
+    async def test_text_input_recommendation_does_not_surface_mineru_quality(self):
+        from app.agent.tools import AgentTools
+
+        class FakeClient:
+            async def validate_cdm(self, cdm_clean):
+                return {"valid": True, "message": "ok", "error_list": []}
+
+            async def plugin_disposal(self, task_id, payload):
+                return None
+
+        tools = AgentTools(db=None, client=FakeClient())
+        recommendation = await tools.recommend_action(
+            "task-text-only",
+            {
+                "parsed_document": {
+                    "summary": {"source": "text-input"},
+                    "cdm_clean": {
+                        "primary_object_name": "A",
+                        "secondary_object_name": "B",
+                        "tca_utc": "2026-04-23T11:45:00Z",
+                        "miss_distance_m": 842.5,
+                        "collision_probability": 0.00018,
+                    },
+                },
+                "extracted_fields": {
+                    "fields": [
+                        {"name": "最小距离", "value": 842.5, "unit": "m"},
+                        {"name": "碰撞概率", "value": 0.00018, "unit": ""},
+                    ],
+                    "cdm_clean": {
+                        "miss_distance_m": 842.5,
+                        "collision_probability": 0.00018,
+                    },
+                },
+            },
+        )
+
+        self.assertNotIn("mineru_quality", recommendation)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,8 @@
 - 文本材料：值班记录、邮件正文、Markdown 纪要。
 - TLE：主目标与交会目标的两行根数。
 
+注意：只有 PDF 路径会展示 `MinerU 解析质量`。纯文本输入不会经过 MinerU，因此不输出 MinerU 等级，避免把文本抽取质量误报为 PDF 解析质量。
+
 ## 输出 Schema
 
 ```json
@@ -66,6 +68,14 @@
 | 缺少碰撞概率 | 验证数据不足结论 |
 | CDM 与 TLE 冲突 | 验证 Harness 冲突降级 |
 | 多事件批处理 | 验证风险队列和批量评测 |
+
+## 本项目提供的 PDF 测试案例
+
+| 文件 | 用途 | SGP4 预期 |
+| --- | --- | --- |
+| `output/pdf/cdm_high_risk_operational_case.pdf` | 高风险业务 CDM，字段完整，不携带 TLE | 未提供 TLE，SGP4 跳过 |
+| `output/pdf/cdm_low_quality_missing_probability_case.pdf` | 低质量 OCR 风格样例，缺少碰撞概率 | 数据不足，不应输出强规避结论 |
+| `output/pdf/cdm_sgp4_consistent_reference_case.pdf` | 合成 SGP4 一致性参考样例 | 同源 TLE，作为校验链路 sanity check |
 
 ## 复用价值
 

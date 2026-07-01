@@ -4,7 +4,7 @@ import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import type { ActionRecommendation } from "@/types/task";
 import { RECOMMENDATION_CONFIG } from "@/constants";
-import { AlertTriangle, CheckCircle2, FileSearch, ShieldCheck } from "lucide-react";
+import { Activity, FileSearch, ShieldCheck } from "lucide-react";
 
 interface ActionCardProps {
   recommendation: ActionRecommendation;
@@ -20,7 +20,7 @@ function formatPhysicsValue(value: unknown, fallback = "未知") {
   return String(value);
 }
 
-function formatPhysicsStatus(value: unknown) {
+function formatStatus(value: unknown) {
   const status = String(value ?? "");
   const labels: Record<string, string> = {
     skipped: "未执行 SGP4",
@@ -68,12 +68,16 @@ export function ActionCard({ recommendation }: ActionCardProps) {
   const harnessSummary = asRecord(harness?.summary);
   const harnessRuns = asRecords(harness?.runs);
   const pipelineAttempts = asRecords(mineruQuality?.pipeline_attempts);
+  const sgp4Run = harnessRuns.find((run) => run.check_id === "sgp4_physics");
+  const shouldShowValidation = mineruQuality || harnessRuns.length > 0 || physicsCheck || recommendation.plugin_status;
+  const sgp4Status = sgp4Run?.status ?? physicsCheck?.status ?? recommendation.plugin_status;
+  const sgp4Message = sgp4Run?.message ?? physicsMessage ?? recommendation.plugin_error;
 
   return (
     <Card className="panel">
       <CardHeader>
         <div className="flex items-center justify-between">
-          <CardTitle className="display text-lg">处置建议</CardTitle>
+          <CardTitle className="display text-lg">处置判读</CardTitle>
           <div className={`flex items-center gap-2 border px-2.5 py-1 ${config.bgColor}`}>
             <span className={`led ${config.color}`} />
             <span className={`font-mono text-xs font-semibold ${config.color}`}>
@@ -83,123 +87,107 @@ export function ActionCard({ recommendation }: ActionCardProps) {
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div>
-          <p className="mono-label mb-1">置信度</p>
-          <div className="flex items-center gap-3">
-            <Progress value={recommendation.confidence * 100} className="flex-1" />
-            <span className="font-mono text-sm font-semibold w-12 text-right">
+        <div className="grid gap-3 border border-border bg-muted/30 p-3 md:grid-cols-[160px_1fr]">
+          <div>
+            <p className="mono-label">判读置信度</p>
+            <p className="mt-2 font-mono text-2xl font-semibold">
               {(recommendation.confidence * 100).toFixed(0)}%
-            </span>
+            </p>
+            <Progress value={recommendation.confidence * 100} className="mt-2" />
+          </div>
+          <div>
+            <p className="mono-label mb-1">判断依据</p>
+            <p className="font-mono text-[13px] leading-6">{recommendation.reasoning}</p>
           </div>
         </div>
 
-        <div>
-          <p className="mono-label mb-1">建议理由</p>
-          <p className="font-mono text-[13px] leading-6">{recommendation.reasoning}</p>
-        </div>
-
-        {mineruQuality && (
-          <div className="border border-border bg-muted/40 p-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <FileSearch className="h-4 w-4 text-primary" />
-              <span className="font-mono text-sm font-medium">MinerU 解析质量</span>
-              <Badge variant="outline" className="font-mono">
-                等级 {String(mineruQuality.quality_grade ?? "未知")}
-              </Badge>
-              <Badge variant="outline" className="font-mono">
-                字段 {formatPercent(mineruQuality.field_coverage)}
-              </Badge>
-              <Badge variant="outline" className="font-mono">
-                证据 {formatPercent(mineruQuality.evidence_coverage)}
-              </Badge>
-            </div>
-            {Boolean(mineruQuality.recovery_summary) && (
-              <p className="mt-2 font-mono text-xs leading-5 text-muted-foreground">
-                {String(mineruQuality.recovery_summary)}
-              </p>
-            )}
-            {pipelineAttempts.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {pipelineAttempts.map((attempt, index) => (
-                  <Badge key={`${attempt.stage}-${index}`} variant="secondary" className="font-mono">
-                    {String(attempt.stage)} · {String(attempt.status)}
-                  </Badge>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {harnessRuns.length > 0 && (
-          <div className="border border-border bg-muted/40 p-3">
-            <div className="flex flex-wrap items-center gap-2">
+        {shouldShowValidation && (
+          <div>
+            <div className="mb-2 flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-accent" />
-              <span className="font-mono text-sm font-medium">Validation Harness</span>
-              <Badge variant="outline" className="font-mono">
-                {String(harnessSummary?.overall_status ?? "unknown")}
-              </Badge>
-              <span className="mono-label">
-                {String(harnessSummary?.executed_checks ?? "-")} / {String(harnessSummary?.total_checks ?? "-")} checks
-              </span>
+              <p className="mono-label">校验与可信度</p>
             </div>
-            <div className="mt-3 grid gap-px border border-border bg-border md:grid-cols-2">
-              {harnessRuns.map((run, index) => (
-                <div key={`${run.check_id}-${index}`} className="bg-card p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="font-mono text-xs font-medium">{String(run.name ?? run.check_id)}</p>
-                    <Badge variant="outline" className="font-mono">
-                      {String(run.status ?? "unknown")}
+            <div className="grid gap-px border border-border bg-border md:grid-cols-3">
+              {mineruQuality && (
+                <div className="bg-card p-3">
+                  <div className="flex items-center gap-2">
+                    <FileSearch className="h-4 w-4 text-primary" />
+                    <p className="font-mono text-xs font-medium">MinerU PDF</p>
+                    <Badge variant="outline" className="ml-auto font-mono">
+                      {String(mineruQuality.quality_grade ?? "未知")}
                     </Badge>
                   </div>
-                  {Boolean(run.message) && (
+                  <p className="mt-2 font-mono text-[11px] text-muted-foreground">
+                    字段 {formatPercent(mineruQuality.field_coverage)} · 证据 {formatPercent(mineruQuality.evidence_coverage)}
+                  </p>
+                  {Boolean(mineruQuality.recovery_summary) && (
                     <p className="mt-1 font-mono text-[11px] leading-5 text-muted-foreground">
-                      {String(run.message)}
+                      {String(mineruQuality.recovery_summary)}
+                    </p>
+                  )}
+                  {pipelineAttempts.length > 0 && (
+                    <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                      {pipelineAttempts.map((attempt) => String(attempt.stage)).join(" > ")}
                     </p>
                   )}
                 </div>
-              ))}
+              )}
+
+              {harnessRuns.length > 0 && (
+                <div className="bg-card p-3">
+                  <div className="flex items-center gap-2">
+                    <Activity className="h-4 w-4 text-accent" />
+                    <p className="font-mono text-xs font-medium">Harness</p>
+                    <Badge variant="outline" className="ml-auto font-mono">
+                      {String(harnessSummary?.overall_status ?? "unknown")}
+                    </Badge>
+                  </div>
+                  <p className="mt-2 font-mono text-[11px] text-muted-foreground">
+                    {String(harnessSummary?.executed_checks ?? "-")} / {String(harnessSummary?.total_checks ?? "-")} checks
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                    {harnessRuns.map((run) => `${String(run.check_id)}:${String(run.status)}`).join(" · ")}
+                  </p>
+                </div>
+              )}
+
+              {(sgp4Status || sgp4Message) && (
+                <div className="bg-card p-3">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 text-primary" />
+                    <p className="font-mono text-xs font-medium">SGP4</p>
+                    <Badge variant="outline" className="ml-auto font-mono">
+                      {formatStatus(sgp4Status)}
+                    </Badge>
+                  </div>
+                  {sgp4Message && (
+                    <p className="mt-2 font-mono text-[11px] leading-5 text-muted-foreground">
+                      {String(sgp4Message)}
+                    </p>
+                  )}
+                  {hasPhysicsDelta && (
+                    <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                      距离差 {formatPhysicsValue(physicsCheck?.distance_delta_m)} m · TCA 差异 {formatPhysicsValue(physicsCheck?.tca_delta_seconds)} s
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
 
-        {(recommendation.plugin_status || recommendation.plugin_analysis_report) && (
+        {(recommendation.plugin_error || recommendation.plugin_llm_error) && (
           <div className="border border-border bg-muted/40 p-3">
-            <div className="flex items-center gap-2">
-              {recommendation.plugin_status === "completed" || recommendation.plugin_analysis_report ? (
-                <CheckCircle2 className="h-4 w-4 text-accent" />
-              ) : (
-                <AlertTriangle className="h-4 w-4 text-primary" />
-              )}
-              <span className="font-mono text-sm font-medium">物理校验插件</span>
-              <Badge variant="outline" className="font-mono">
-                {recommendation.plugin_status_label ??
-                  (recommendation.plugin_analysis_report ? "已完成" : recommendation.plugin_status)}
-              </Badge>
-            </div>
+            <p className="mono-label mb-1">降级说明</p>
             {recommendation.plugin_error && (
-              <p className="mt-2 break-words font-mono text-xs leading-5 text-muted-foreground">
+              <p className="break-words font-mono text-xs leading-5 text-muted-foreground">
                 {recommendation.plugin_error}
               </p>
             )}
-            {physicsCheck && (
-              <div className="mt-3 border border-border bg-background/70 p-3">
-                <p className="mono-label text-foreground">物理一致性核查</p>
-                <p className="mt-1 font-mono text-xs text-muted-foreground">
-                  状态: {formatPhysicsStatus(physicsCheck.status)}
-                </p>
-                {physicsMessage && (
-                  <p className="mt-1 font-mono text-xs text-muted-foreground">
-                    {physicsMessage}
-                  </p>
-                )}
-                {hasPhysicsDelta && (
-                  <p className="mt-1 font-mono text-xs text-muted-foreground">
-                    距离差: {formatPhysicsValue(physicsCheck.distance_delta_m)} m
-                    {" · "}
-                    TCA差异: {formatPhysicsValue(physicsCheck.tca_delta_seconds)} s
-                  </p>
-                )}
-              </div>
+            {recommendation.plugin_llm_error && (
+              <p className="break-words font-mono text-xs leading-5 text-muted-foreground">
+                {recommendation.plugin_llm_error}
+              </p>
             )}
           </div>
         )}

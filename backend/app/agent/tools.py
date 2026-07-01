@@ -84,12 +84,6 @@ class AgentTools:
             }
         text_result = _try_parse_text_inputs(task_id, input_files)
         if text_result:
-            text_result["mineru_quality"] = build_mineru_quality_profile(
-                parse_summary=text_result.get("summary", {}),
-                cdm_clean=text_result.get("cdm_clean", {}),
-                fields=_cdm_clean_to_fields(text_result.get("cdm_clean", {})),
-                skill=self.skill,
-            )
             return text_result
         try:
             data = await self.client.post(

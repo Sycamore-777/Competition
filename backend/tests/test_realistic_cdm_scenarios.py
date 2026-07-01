@@ -26,8 +26,7 @@ class RealisticCdmScenarioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cdm["collision_probability"], 0.0017)
         self.assertEqual(cdm["reference_frame"], "RTN")
         self.assertTrue(cdm["covariance_present"])
-        self.assertEqual(cdm["tle_sets"]["48274"]["object_name"], "EARTH-OBS-7")
-        self.assertEqual(cdm["tle_sets"]["30671"]["object_name"], "CZ-2D DEB")
+        self.assertNotIn("tle_sets", cdm)
 
     async def test_high_risk_realistic_text_drives_immediate_evade_recommendation(self):
         from app.agent.tools import AgentTools, _cdm_clean_to_fields, _extract_cdm_from_text
@@ -69,6 +68,14 @@ class RealisticCdmScenarioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cdm["relative_speed_mps"], 7810.0)
         self.assertNotIn("collision_probability", cdm)
         self.assertFalse(cdm["covariance_present"])
+
+    def test_operational_fixture_does_not_embed_unverified_tle(self):
+        text = (FIXTURES / "realistic_cdm_high_risk.txt").read_text(encoding="utf-8")
+
+        self.assertNotIn("\n1 48274", text)
+        self.assertNotIn("\n2 48274", text)
+        self.assertNotIn("\n1 30671", text)
+        self.assertNotIn("\n2 30671", text)
 
 
 if __name__ == "__main__":
