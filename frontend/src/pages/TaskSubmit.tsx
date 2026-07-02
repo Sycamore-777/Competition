@@ -1,6 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -12,12 +11,24 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Separator } from "@/components/ui/separator";
 import { FileUploader } from "@/components/FileUploader";
 import { useTaskStore } from "@/store/useTaskStore";
 import { TASK_TYPE_OPTIONS } from "@/constants";
 import { toast } from "sonner";
-import { ChevronDown, Loader2, Send, RotateCcw, Settings2 } from "lucide-react";
+import {
+  CheckCircle2,
+  ChevronDown,
+  CircleDashed,
+  FileText,
+  Gauge,
+  Link2,
+  Loader2,
+  RotateCcw,
+  Send,
+  Settings2,
+  ShieldCheck,
+  UploadCloud,
+} from "lucide-react";
 
 export function TaskSubmit() {
   const navigate = useNavigate();
@@ -35,7 +46,19 @@ export function TaskSubmit() {
   const [submitting, setSubmitting] = useState(false);
   const [submitHint, setSubmitHint] = useState("");
 
-  const canSubmit = taskType && (inputMode === "file" ? files.length > 0 : url.trim());
+  const selectedTaskLabel = useMemo(
+    () => TASK_TYPE_OPTIONS.find((opt) => opt.value === taskType)?.label,
+    [taskType],
+  );
+  const inputReady = inputMode === "file" ? files.length > 0 : Boolean(url.trim());
+  const canSubmit = Boolean(taskType && inputReady);
+  const sourceLabel = inputMode === "file" ? `${files.length || 0} 个文件` : url.trim() || "未填写";
+  const readiness = [
+    { label: "任务类型", value: selectedTaskLabel ?? "未选择", ok: Boolean(taskType) },
+    { label: "输入源", value: inputMode === "file" ? "本地文件" : "远程链接", ok: inputReady },
+    { label: "解析策略", value: precision === "high" ? "高精度" : "标准", ok: true },
+    { label: "失败恢复", value: autoRetry ? `自动重试 ${maxRetries} 次` : "关闭", ok: true },
+  ];
 
   const handleSubmit = async () => {
     if (!canSubmit) return;
@@ -67,6 +90,7 @@ export function TaskSubmit() {
 
   const handleReset = () => {
     setTaskType("");
+    setInputMode("file");
     setFiles([]);
     setUrl("");
     setAutoRetry(true);
@@ -77,175 +101,266 @@ export function TaskSubmit() {
   };
 
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">任务提交</h1>
-        <p className="text-muted-foreground mt-1">
-          提交碰撞预警文档分析任务，系统将自动完成解析、抽取与处置建议
-        </p>
-      </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">基本配置</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="space-y-2">
-            <Label>任务类型 *</Label>
-            <Select value={taskType} onValueChange={(value) => setTaskType(value ?? "")}>
-              <SelectTrigger>
-                <SelectValue placeholder="请选择任务类型">
-                  {(value) =>
-                    TASK_TYPE_OPTIONS.find((opt) => opt.value === value)?.label ?? "请选择任务类型"
-                  }
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {TASK_TYPE_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+    <div className="mx-auto max-w-6xl space-y-5">
+      <section className="panel crosshair-corners overflow-hidden p-5">
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="mono-label text-primary">MISSION INTAKE</span>
+              <span className="status-dot bg-accent" />
+              <span className="text-xs text-muted-foreground">MinerU 优先 / Harness 校验</span>
+            </div>
+            <div className="space-y-1">
+              <h1 className="display text-3xl font-semibold text-foreground md:text-4xl">
+                创建碰撞预警分析任务
+              </h1>
+              <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+                提交 CDM PDF、文本或远程材料，系统会完成解析、字段补抽取、风险规则和可复测报告。
+              </p>
+            </div>
           </div>
 
-          <Separator />
+          <div className="flex flex-wrap justify-start gap-2 lg:justify-end">
+            <Button type="button" variant="outline" onClick={handleReset} disabled={submitting}>
+              <RotateCcw className="h-4 w-4" />
+              重置
+            </Button>
+            <Button type="button" onClick={handleSubmit} disabled={!canSubmit || submitting}>
+              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              {submitting ? "提交中" : "提交任务"}
+            </Button>
+          </div>
+        </div>
 
-          <div className="space-y-3">
-            <Label>输入方式</Label>
-            <div className="flex gap-3">
-              <Button
-                variant={inputMode === "file" ? "default" : "outline"}
-                size="sm"
-                onClick={() => setInputMode("file")}
-              >
-                文件上传
-              </Button>
-              <Button
-                variant={inputMode === "url" ? "default" : "outline"}
-                size="sm"
-                onClick={() => setInputMode("url")}
-              >
-                URL 输入
-              </Button>
+        {submitting && (
+          <div className="mt-5 flex items-center gap-2 border-t border-border/60 pt-4 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin text-primary" />
+            {submitHint || "正在提交任务..."}
+          </div>
+        )}
+      </section>
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <section className="panel p-5">
+          <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <span className="mono-label text-muted-foreground">INPUT</span>
+              <h2 className="mt-2 text-lg font-semibold">任务材料</h2>
             </div>
+            <div className="flex items-center gap-2 rounded-md border border-border/70 bg-background/50 px-3 py-2 text-xs text-muted-foreground">
+              <ShieldCheck className="h-4 w-4 text-accent" />
+              字段证据与原文溯源会随报告生成
+            </div>
+          </div>
 
-            {inputMode === "file" ? (
-              <FileUploader files={files} onChange={setFiles} />
-            ) : (
+          <div className="grid gap-5 xl:grid-cols-[260px_minmax(0,1fr)]">
+            <div className="space-y-4">
               <div className="space-y-2">
-                <Input
-                  placeholder="输入文档 URL 地址"
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                />
-                <p className="text-xs text-muted-foreground">
-                  支持 PDF / Word / HTML / JSON 文档的远程链接
+                <Label>任务类型</Label>
+                <Select value={taskType} onValueChange={(value) => setTaskType(value ?? "")}>
+                  <SelectTrigger className="h-10 w-full">
+                    <SelectValue placeholder="选择任务类型">
+                      {(value) =>
+                        TASK_TYPE_OPTIONS.find((opt) => opt.value === value)?.label ?? "选择任务类型"
+                      }
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {TASK_TYPE_OPTIONS.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label>输入源</Label>
+                <div className="grid grid-cols-2 gap-2 rounded-lg border border-border/70 bg-background/50 p-1">
+                  <button
+                    type="button"
+                    aria-pressed={inputMode === "file"}
+                    onClick={() => setInputMode("file")}
+                    className={`flex h-10 items-center justify-center gap-2 rounded-md text-sm transition-colors ${
+                      inputMode === "file"
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "text-muted-foreground hover:bg-muted"
+                    }`}
+                  >
+                    <UploadCloud className="h-4 w-4" />
+                    文件
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={inputMode === "url"}
+                    onClick={() => setInputMode("url")}
+                    className={`flex h-10 items-center justify-center gap-2 rounded-md text-sm transition-colors ${
+                      inputMode === "url"
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "text-muted-foreground hover:bg-muted"
+                    }`}
+                  >
+                    <Link2 className="h-4 w-4" />
+                    URL
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-md border border-border/70 bg-background/40 p-3">
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  <FileText className="h-4 w-4 text-primary" />
+                  当前输入
+                </div>
+                <p className="mt-1 truncate text-xs text-muted-foreground" title={sourceLabel}>
+                  {sourceLabel}
                 </p>
               </div>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+            </div>
 
-      <Collapsible open={strategyOpen} onOpenChange={setStrategyOpen}>
-        <Card>
-          <CollapsibleTrigger className="w-full">
-            <CardHeader className="cursor-pointer hover:bg-accent/50 transition-colors rounded-t-lg">
-              <div className="flex items-center justify-between">
+            <div className="min-w-0">
+              {inputMode === "file" ? (
+                <FileUploader files={files} onChange={setFiles} />
+              ) : (
+                <div className="space-y-3 rounded-lg border border-border/70 bg-background/40 p-4">
+                  <div className="space-y-2">
+                    <Label>文档 URL</Label>
+                    <Input
+                      className="h-10"
+                      placeholder="https://example.com/cdm-warning.pdf"
+                      value={url}
+                      onChange={(e) => setUrl(e.target.value)}
+                    />
+                  </div>
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    支持 PDF / Word / HTML / JSON 文档链接，远程材料同样进入字段抽取和 Harness 校验。
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+
+        <aside className="space-y-5">
+          <section className="panel p-4">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <span className="mono-label text-muted-foreground">READINESS</span>
+                <h2 className="mt-1 text-base font-semibold">提交就绪</h2>
+              </div>
+              <Gauge className="h-5 w-5 text-primary" />
+            </div>
+            <div className="space-y-3">
+              {readiness.map((item) => (
+                <div key={item.label} className="flex items-start gap-3">
+                  {item.ok ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                  ) : (
+                    <CircleDashed className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-3 text-sm">
+                      <span className="text-muted-foreground">{item.label}</span>
+                      <span className="truncate text-right font-medium" title={item.value}>
+                        {item.value}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <Collapsible open={strategyOpen} onOpenChange={setStrategyOpen}>
+            <section className="panel overflow-hidden">
+              <CollapsibleTrigger className="flex w-full items-center justify-between p-4 text-left transition-colors hover:bg-muted/40">
                 <div className="flex items-center gap-2">
-                  <Settings2 className="h-4 w-4" />
-                  <CardTitle className="text-base">策略参数配置</CardTitle>
+                  <Settings2 className="h-4 w-4 text-primary" />
+                  <div>
+                    <span className="mono-label text-muted-foreground">POLICY</span>
+                    <h2 className="mt-1 text-base font-semibold">策略参数</h2>
+                  </div>
                 </div>
                 <ChevronDown
-                  className={`h-4 w-4 transition-transform ${strategyOpen ? "rotate-180" : ""}`}
-                />
-              </div>
-            </CardHeader>
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <CardContent className="space-y-4 pt-0">
-              <div className="flex items-center justify-between">
-                <Label>自动重试</Label>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={autoRetry}
-                  onClick={() => setAutoRetry(!autoRetry)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                    autoRetry ? "bg-primary" : "bg-gray-200"
+                  className={`h-4 w-4 text-muted-foreground transition-transform ${
+                    strategyOpen ? "rotate-180" : ""
                   }`}
-                >
-                  <span
-                    className={`pointer-events-none block h-5 w-5 rounded-full bg-white shadow-lg ring-0 transition-transform ${
-                      autoRetry ? "translate-x-5" : "translate-x-0"
-                    }`}
-                  />
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label>重试次数上限</Label>
-                  <Input
-                    type="number"
-                    min={1}
-                    max={10}
-                    value={maxRetries}
-                    onChange={(e) => setMaxRetries(Number(e.target.value))}
-                    disabled={!autoRetry}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label>超时时间 (秒)</Label>
-                  <Input
-                    type="number"
-                    min={60}
-                    value={timeout}
-                    onChange={(e) => setTimeout_(Number(e.target.value))}
-                  />
-                </div>
-              </div>
-              <div className="space-y-2">
-                <Label>解析精度</Label>
-                <div className="flex gap-3">
-                  <Button
-                    variant={precision === "standard" ? "default" : "outline"}
-                    size="sm"
-                    onClick={() => setPrecision("standard")}
-                  >
-                    标准
-                  </Button>
-                  <Button
-                    variant={precision === "high" ? "default" : "outline"}
-                    size="sm"
-                    onClick={() => setPrecision("high")}
-                  >
-                    高精度
-                  </Button>
-                </div>
-              </div>
-            </CardContent>
-          </CollapsibleContent>
-        </Card>
-      </Collapsible>
+                />
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <div className="space-y-4 border-t border-border/70 p-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <Label>自动重试</Label>
+                      <p className="mt-1 text-xs text-muted-foreground">外部解析或工具调用失败时恢复。</p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoRetry}
+                      onClick={() => setAutoRetry(!autoRetry)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border border-border transition-colors ${
+                        autoRetry ? "bg-primary" : "bg-muted"
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none block h-5 w-5 rounded-full bg-background shadow transition-transform ${
+                          autoRetry ? "translate-x-5" : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
 
-      <div className="flex gap-3 justify-end">
-        <Button variant="outline" onClick={handleReset}>
-          <RotateCcw className="h-4 w-4 mr-2" />
-          重置
-        </Button>
-        <Button onClick={handleSubmit} disabled={!canSubmit || submitting}>
-          <Send className="h-4 w-4 mr-2" />
-          {submitting ? "提交中..." : "提交任务"}
-        </Button>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-2">
+                      <Label>重试上限</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={10}
+                        value={maxRetries}
+                        onChange={(e) => setMaxRetries(Number(e.target.value))}
+                        disabled={!autoRetry}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>超时秒数</Label>
+                      <Input
+                        type="number"
+                        min={60}
+                        value={timeout}
+                        onChange={(e) => setTimeout_(Number(e.target.value))}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>解析精度</Label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button
+                        type="button"
+                        variant={precision === "standard" ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => setPrecision("standard")}
+                      >
+                        标准
+                      </Button>
+                      <Button
+                        type="button"
+                        variant={precision === "high" ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => setPrecision("high")}
+                      >
+                        高精度
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </CollapsibleContent>
+            </section>
+          </Collapsible>
+        </aside>
       </div>
-      {submitting && (
-        <div className="flex items-center justify-end gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin text-primary" />
-          {submitHint || "正在提交任务..."}
-        </div>
-      )}
     </div>
   );
 }

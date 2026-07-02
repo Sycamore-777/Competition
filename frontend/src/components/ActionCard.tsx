@@ -4,7 +4,7 @@ import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import type { ActionRecommendation } from "@/types/task";
 import { RECOMMENDATION_CONFIG } from "@/constants";
-import { Activity, FileSearch, ShieldCheck } from "lucide-react";
+import { Activity, FileSearch, ShieldCheck, Workflow } from "lucide-react";
 
 interface ActionCardProps {
   recommendation: ActionRecommendation;
@@ -64,12 +64,14 @@ export function ActionCard({ recommendation }: ActionCardProps) {
     (physicsCheck?.distance_delta_m !== undefined ||
       physicsCheck?.tca_delta_seconds !== undefined);
   const mineruQuality = asRecord(recommendation.mineru_quality);
+  const skillPack = asRecord(recommendation.skill_pack);
   const harness = asRecord(recommendation.validation_harness);
   const harnessSummary = asRecord(harness?.summary);
   const harnessRuns = asRecords(harness?.runs);
   const pipelineAttempts = asRecords(mineruQuality?.pipeline_attempts);
   const sgp4Run = harnessRuns.find((run) => run.check_id === "sgp4_physics");
-  const shouldShowValidation = mineruQuality || harnessRuns.length > 0 || physicsCheck || recommendation.plugin_status;
+  const shouldShowValidation =
+    skillPack || mineruQuality || harnessRuns.length > 0 || physicsCheck || recommendation.plugin_status;
   const sgp4Status = sgp4Run?.status ?? physicsCheck?.status ?? recommendation.plugin_status;
   const sgp4Message = sgp4Run?.message ?? physicsMessage ?? recommendation.plugin_error;
 
@@ -107,7 +109,26 @@ export function ActionCard({ recommendation }: ActionCardProps) {
               <ShieldCheck className="h-4 w-4 text-accent" />
               <p className="mono-label">校验与可信度</p>
             </div>
-            <div className="grid gap-px border border-border bg-border md:grid-cols-3">
+            <div className="grid gap-px border border-border bg-border md:grid-cols-4">
+              {skillPack && (
+                <div className="bg-card p-3">
+                  <div className="flex items-center gap-2">
+                    <Workflow className="h-4 w-4 text-accent" />
+                    <p className="font-mono text-xs font-medium">Skill Pack</p>
+                    <Badge variant="outline" className="ml-auto font-mono">
+                      {String(skillPack.version ?? "v1")}
+                    </Badge>
+                  </div>
+                  <p className="mt-2 font-mono text-[11px] text-muted-foreground">
+                    {String(skillPack.pack_id ?? "collision-warning-cdm")}
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                    契约 {Array.isArray(skillPack.tool_contracts) ? skillPack.tool_contracts.length : 0} · 样例{" "}
+                    {Array.isArray(skillPack.examples) ? skillPack.examples.length : 0}
+                  </p>
+                </div>
+              )}
+
               {mineruQuality && (
                 <div className="bg-card p-3">
                   <div className="flex items-center gap-2">

@@ -34,7 +34,7 @@ const statusColor = (status: string) => {
 };
 
 export function StepTimeline({ stepStatuses }: StepTimelineProps) {
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(0);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);

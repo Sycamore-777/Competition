@@ -1,12 +1,11 @@
 import json
-import tempfile
 import unittest
 from pathlib import Path
 
 
 class SkillHarnessProductizationTests(unittest.IsolatedAsyncioTestCase):
     def test_skill_profile_can_reconfigure_risk_thresholds(self):
-        from app.agent.domain_skill import load_collision_warning_skill
+        from app.agent.domain_skill import CollisionWarningSkill
         from app.agent.tools import _rule_based_recommendation
 
         root = Path(__file__).resolve().parents[1] / "app" / "agent" / "skills" / "collision_warning_v1.json"
@@ -14,10 +13,7 @@ class SkillHarnessProductizationTests(unittest.IsolatedAsyncioTestCase):
         profile["risk_policy"]["thresholds"]["warning_probability"] = 0.0005
         profile["risk_policy"]["thresholds"]["warning_distance_m"] = 500
 
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "skill.json"
-            path.write_text(json.dumps(profile, ensure_ascii=False), encoding="utf-8")
-            skill = load_collision_warning_skill(path)
+        skill = CollisionWarningSkill(profile)
 
         fields = [
             {"name": "碰撞概率", "value": 0.00018, "unit": ""},
@@ -56,7 +52,22 @@ class SkillHarnessProductizationTests(unittest.IsolatedAsyncioTestCase):
             {"name": "最小距离", "value": 842.5, "unit": "m"},
             {"name": "碰撞概率", "value": 0.00018, "unit": ""},
         ]
-        report = await ValidationHarness(FakeClient(), skill).run("task-harness", {}, fields)
+        report = await ValidationHarness(FakeClient(), skill).run(
+            "task-harness",
+            {
+                "tle_sets": {
+                    "30671": {
+                        "line1": "1 30671U 99025C   26112.50000000  .00000023  00000-0  28098-4 0  4753",
+                        "line2": "2 30671  34.2682 331.5174 1849676 331.7664  19.3264 10.82419157413660",
+                    },
+                    "43210": {
+                        "line1": "1 43210U 18001A   26112.50000000  .00000023  00000-0  28098-4 0  4753",
+                        "line2": "2 43210  34.2682 331.5174 1849676 331.7664  49.3264 10.82419157413663",
+                    },
+                }
+            },
+            fields,
+        )
 
         self.assertEqual([run["check_id"] for run in report["runs"]], ["cdm_schema", "sgp4_physics"])
         self.assertEqual(report["runs"][0]["status"], "passed")

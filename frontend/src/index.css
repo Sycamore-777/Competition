@@ -229,7 +229,7 @@
     font-family: var(--font-serif);
     font-optical-sizing: auto;
     font-variation-settings: "opsz" 144, "SOFT" 0, "WONK" 0;
-    letter-spacing: -0.02em;
+    letter-spacing: 0;
   }
   /* 等宽坐标式标签 */
   .mono-label {

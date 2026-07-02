@@ -2,7 +2,7 @@
 
 ## 目标
 
-将航天交会预警 PDF 转换为可复用的 `cdm_clean` 中间表示，并保留字段来源、解析质量和校验结果。这个 Recipe 面向比赛后的复用场景：其他队伍或业务系统可以沿用 MinerU 文档理解入口，不必重写空间碰撞预警全链路。
+将航天交会预警 PDF 转换为可复用的 `cdm_clean` 中间表示，并保留字段来源、解析质量和校验结果。这个 Recipe 面向发布后的复用场景：其他团队或业务系统可以沿用 MinerU 文档理解入口，不必重写空间碰撞预警全链路。
 
 ## 输入
 
@@ -40,13 +40,14 @@
 
 ## 推荐流程
 
-1. MinerU API 优先解析 PDF。
+1. MinerU API 优先解析 PDF，保留页码、表格、段落和原文证据。
 2. API 不可用或质量不足时，降级到 `magic-pdf txt/auto`。
 3. 扫描件或表格恢复不足时，降级到 `magic-pdf ocr`。
-4. 仍不可用时，使用 PyMuPDF fallback，保留低质量标记。
-5. 将文本输入统一抽取为 `cdm_clean`。
-6. 用 Skill profile 执行字段口径、阈值和规则。
-7. 用 Validation Harness 执行 CDM schema、SGP4 和后续扩展校验。
+4. 外部解析链路仍不可用时，使用 `pdfminer.six` 抽取 PDF 原文，保留低质量标记并继续进入字段补抽取。
+5. 将 PDF 原文和文本输入统一抽取为 `cdm_clean`，规则抽取不足时由 LLM 判断自然语言里的目标、TCA、距离和碰撞概率。
+6. 对 LLM 返回的 `primary_object`、`secondary_object`、`tca`、`miss_distance` 等别名做标准字段归一。
+7. 用 Skill profile 执行字段口径、阈值和规则。
+8. 用 Validation Harness 执行 CDM schema、SGP4/TLE 和后续扩展校验。
 
 ## 质量画像
 
@@ -55,7 +56,7 @@
 - `quality_grade`：A/B/C。
 - `field_coverage`：必需 CDM 字段覆盖率。
 - `evidence_coverage`：字段是否有来源页码/原文片段。
-- `fallback_level`：MinerU API、magic-pdf、OCR 或 PyMuPDF fallback。
+- `fallback_level`：MinerU API、magic-pdf、OCR、pdfminer.six fallback 或其他本地原文抽取。
 - `recovery_summary`：面向用户的恢复路径说明。
 
 ## 样例集建议
@@ -69,13 +70,14 @@
 | CDM 与 TLE 冲突 | 验证 Harness 冲突降级 |
 | 多事件批处理 | 验证风险队列和批量评测 |
 
-## 本项目提供的 PDF 测试案例
+## 本项目提供的测试案例
 
 | 文件 | 用途 | SGP4 预期 |
 | --- | --- | --- |
-| `output/pdf/cdm_high_risk_operational_case.pdf` | 高风险业务 CDM，字段完整，不携带 TLE | 未提供 TLE，SGP4 跳过 |
-| `output/pdf/cdm_low_quality_missing_probability_case.pdf` | 低质量 OCR 风格样例，缺少碰撞概率 | 数据不足，不应输出强规避结论 |
-| `output/pdf/cdm_sgp4_consistent_reference_case.pdf` | 合成 SGP4 一致性参考样例 | 同源 TLE，作为校验链路 sanity check |
+| `examples/pdf/cdm_high_risk_operational_case.pdf` | 高风险业务 CDM，验证 PDF 上传和原文兜底 | 未提供 TLE 时 SGP4 跳过 |
+| `examples/pdf/cdm_low_quality_missing_probability_case.pdf` | 低质量/缺字段 PDF，验证数据不足结论 | 未提供 TLE 时 SGP4 跳过 |
+| `examples/pdf/cdm_sgp4_consistent_reference_case.pdf` | 合成 SGP4 一致性参考样例 | 同源 TLE，作为校验链路 sanity check |
+| `backend/tests/fixtures/sgp4_consistent_reference_case.txt` | 合成 SGP4 一致性参考样例 | 同源 TLE，作为校验链路 sanity check |
 
 ## 复用价值
 

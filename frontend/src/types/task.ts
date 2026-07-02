@@ -122,6 +122,7 @@ export interface ActionRecommendation {
   reasoning: string;
   matched_rules: MatchedRule[];
   multi_agent_eval: MultiAgentEval | null;
+  skill_pack?: Record<string, unknown> | null;
   skill_profile?: Record<string, unknown> | null;
   validation_harness?: Record<string, unknown> | null;
   mineru_quality?: Record<string, unknown> | null;

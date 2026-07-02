@@ -1,0 +1,42 @@
+{
+  "cases": [
+    {
+      "case_id": "pdf-high-risk-cdm",
+      "title": "高风险 CDM PDF 样例",
+      "input_mode": "pdf",
+      "required_fields": [
+        "目标标识",
+        "碰撞对象",
+        "最近接近时间",
+        "最小距离",
+        "碰撞概率"
+      ],
+      "expected_recommendation": "orbit_maintain",
+      "require_mineru": true,
+      "expected_harness_checks": [
+        "cdm_schema",
+        "sgp4_physics"
+      ],
+      "expected_rules": [
+        "R-002",
+        "R-004"
+      ]
+    },
+    {
+      "case_id": "text-missing-fields-cdm",
+      "title": "文本输入字段缺失样例",
+      "input_mode": "text",
+      "required_fields": [
+        "目标标识",
+        "碰撞对象",
+        "最近接近时间"
+      ],
+      "expected_recommendation": "data_insufficient",
+      "require_mineru": false,
+      "expected_harness_checks": [
+        "cdm_schema"
+      ],
+      "expected_rules": []
+    }
+  ]
+}

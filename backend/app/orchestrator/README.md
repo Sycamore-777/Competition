@@ -1,5 +1,7 @@
 # Orchestrator MVP（LangGraph）
 
+> 历史 MVP 说明。当前主路径默认使用 `backend/app/agent/runner.py` 的 `AgentRunner`，并已接入 Skill Pack、Validation Harness 和 Evaluation Harness；本目录保留为 legacy LangGraph 编排参考。
+
 这是碰撞预警业务里任务编排层的最小可用实现。用 LangGraph 把原先 `app/services/pipeline_service.py:54-186` 里硬编码的 for 循环换成**有状态图**，节点通过 HTTP 调后端 internal mock API，未来替换成远端子 agent 时只改 URL 不改图结构。本轮还接入了 **SSE 流式输出**，用来替代前端的 3 秒轮询。
 
 **MVP 阶段老 pipeline 与 orchestrator 并存**：`pipeline_service.run_pipeline` 不动，继续响应 `POST /api/v1/tasks`；orchestrator 跑在独立端口，用同一份 mock API 验证编排能力。

@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.internal import extractor, parser, report, tasks, validator
+from app.api.internal import evaluation, extractor, parser, report, tasks, validator
 from app.api.deps import verify_api_key
 from app.api.v1 import tasks as v1_tasks
 from app.config import settings
@@ -49,6 +49,7 @@ app.include_router(extractor.router, prefix="/internal", tags=["Internal - Extra
 app.include_router(validator.router, prefix="/internal", tags=["Internal - Validator"], dependencies=internal_dependencies)
 app.include_router(report.router, prefix="/internal", tags=["Internal - Report"], dependencies=internal_dependencies)
 app.include_router(tasks.router, prefix="/internal", tags=["Internal - Agent Tasks"], dependencies=internal_dependencies)
+app.include_router(evaluation.router, prefix="/internal", tags=["Internal - Evaluation Harness"], dependencies=internal_dependencies)
 
 
 @app.get("/health")

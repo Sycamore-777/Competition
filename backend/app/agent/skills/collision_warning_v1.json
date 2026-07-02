@@ -9,7 +9,8 @@
     "pipeline": [
       "MinerU API",
       "magic-pdf CLI txt/auto/ocr",
-      "PyMuPDF fallback"
+      "pdfminer.six PDF text fallback",
+      "local parser fallback"
     ],
     "value": "将版式复杂的 CDM PDF 转换为可抽取文本，为后续 LLM/正则抽取提供可靠输入。"
   },

@@ -67,11 +67,17 @@ class ValidationHarness:
             for key in ("primary_norad_id", "secondary_norad_id", "tca_utc")
             if not payload.get(key)
         ]
+        if not payload.get("tles"):
+            missing.append("tles")
         if missing:
+            if missing == ["tles"]:
+                message = "用户未提供完整 TLE，未执行 SGP4 物理校验。"
+            else:
+                message = "缺少 NORAD 编号、TCA 或 TLE，跳过 SGP4 物理校验。"
             return _run(
                 check,
                 status="skipped",
-                message="缺少 NORAD 编号或 TCA，跳过 SGP4 物理校验。",
+                message=message,
                 details={"missing": missing},
             )
         try:

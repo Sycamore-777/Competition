@@ -1,26 +1,28 @@
 # 空间碰撞预警处置智能体
 
-面向空间碎片交会预警业务的多模态输入解析、Agent 编排、风险分级与处置建议生成系统。核心价值：将 CDM 预警消息（PDF / 文本 / TLE）解析为可计算结构，结合规则阈值、SGP4 物理校验插件与多智能体协同，输出可追溯、可复核的处置结论，并在对话流中内嵌可视化结果。
+面向卫星运营、空间态势感知和应急会商的碰撞预警处置系统。核心价值：将 CDM 预警消息（PDF / 文本 / TLE）解析为可计算结构，结合 MinerU 文档理解、可配置风险规则、可扩展校验 Harness 与 Skill Pack 领域能力，输出可追溯、可复核、可批量评测的处置结论。
 
 ## 核心能力
 
-1. **多模态输入**：支持 PDF（走 cdm-app 解析服务）、纯文本 / Markdown / TLE 文件（本地正则 + LLM 双通道抽取），以及 URL 与表单策略参数。
-2. **Agent 编排**：基于 `AgentRunner` 的固定计划与 LLM 计划双路径，按 `context_loading → planning → document_parsing → field_extraction → action_advisory → report_generation → finalization` 流转，每步带状态机记录与 SSE 事件。
-3. **风险分级**：碰撞概率（Pc）+ 最小距离（D）双阈值规则，输出立即规避 / 轨道维持 / 继续观测 / 数据不足 / 数据冲突 五类结论。
-4. **SGP4 物理校验**：从输入中提取两行根数（TLE），通过处置建议插件用 SGP4 推算最小距离与 TCA，与外部 CDM 比对，冲突时降级为 `data_conflict_review`。
-5. **对话内嵌结果**：SSE `done` 事件携带完整 `report`，前端 `ChatResultCard` + `RiskGauge` 在对话流内直接渲染仪表盘、命中规则与缺失提示。
-6. **证据追溯**：每个抽取字段携带 `evidence`（来源 / 页码 / 段落 / 文本），报告 Markdown 与 JSON 同时落盘 `data/report/{task_id}.json`。
+1. **MinerU 优先的文档解析**：PDF 先走 cdm-app/MinerU 链路，保留复杂版式、表格、跨页和原文溯源；外部服务不可用时，使用 `pdfminer.six` 抽取 PDF 原文，再进入规则与大模型补抽取。
+2. **多模态输入**：支持 PDF、纯文本、Markdown、TLE 文件、URL 与表单策略参数。纯文本不会标记 MinerU 解析等级，避免把非 PDF 输入伪装成 MinerU 结果。
+3. **Skill Pack 领域能力**：碰撞预警的字段契约、工具契约、恢复策略、示例案例和任务说明集中在 `skill_packs/collision_warning/`，便于复用、迁移和演示。
+4. **Agent 编排**：基于 `AgentRunner` 的固定计划与 LLM 计划双路径，按 `context_loading → planning → document_parsing → field_extraction → action_advisory → report_generation → finalization` 流转，每步带状态机记录与 SSE 事件。
+5. **可配置风险规则**：碰撞概率（Pc）+ 最小距离（D）双阈值规则，输出立即规避 / 轨道维持 / 继续观测 / 数据不足 / 数据冲突 五类结论，规则阈值可配置、可解释、可替换。
+6. **可扩展 Validation Harness**：字段完整性、证据链、SGP4/TLE 物理一致性等校验通过 Harness 编排。SGP4 只是插件式校验之一，缺少 TLE 时明确跳过并说明原因。
+7. **LLM + 规则补抽取**：当材料只给自然语言描述时，大模型参与字段判断；系统会把 `primary_object`、`tca`、`miss_distance` 等常见别名归一到标准字段，降低漏抽取风险。
+8. **对话内嵌结果与证据追溯**：SSE `done` 事件携带完整 `report`，前端直接渲染风险、证据、命中规则、解析质量和缺失提示。
 
 ## 技术栈
 
 | 层 | 技术 |
 |---|---|
-| 后端 | Python 3.11+ · FastAPI · SQLAlchemy 2 · loguru · httpx · sgp4 |
+| 后端 | Python 3.11+ · FastAPI · SQLAlchemy 2 · loguru · httpx · pdfminer.six · sgp4 |
 | 编排 | `AgentRunner`（默认）+ LangGraph（legacy / `ORCHESTRATION_MODE=langgraph`）· sse-starlette |
 | LLM | OpenAI-compatible（默认 SiliconFlow · `Qwen/Qwen3-8B`） |
 | 前端 | React 19 · Vite 8 · TypeScript 6 · Tailwind CSS v4 · shadcn/ui · Zustand · react-router 7 |
 | 数据库 | SQLite（`data/collision_warning.db`） |
-| 外部插件 | `external/cdm-app`（PDF 解析与 CDM 校验）· `external/collision_agent_with_physics.py`（SGP4 物理校验 + 多智能体） |
+| 外部插件 | `external/cdm-app`（MinerU/PDF 解析与 CDM 校验）· `external/collision_agent_with_physics.py`（SGP4 物理校验 + 多智能体） |
 
 依赖清单见 `backend/requirements.txt` 与 `frontend/package.json`。
 
@@ -38,10 +40,15 @@ Competition/
 │   │   │   ├── planner.py         # LLM / 固定计划生成
 │   │   │   ├── tools.py           # parse_document / extract_event_fields / recommend_action / generate_report
 │   │   │   ├── tool_client.py     # cdm-app + 处置插件 HTTP 客户端
+│   │   │   ├── skill_pack.py      # Skill Pack 加载与运行时
+│   │   │   ├── validation_harness.py # 字段、规则、SGP4 和证据校验
+│   │   │   ├── evaluation_harness.py # 批量评测与指标映射
+│   │   │   ├── mineru_quality.py  # MinerU 解析质量画像
 │   │   │   ├── report_builder.py  # 报告与 Markdown 组装
 │   │   │   ├── policy.py          # ALLOWED_TOOLS / DEFAULT_PLAN_STEPS / FIELD_ALIASES
 │   │   │   ├── prompts.py         # 系统提示词
-│   │   │   └── schemas.py         # AgentPlan / ToolCall / StepStatus Pydantic
+│   │   │   ├── schemas.py         # AgentPlan / ToolCall / StepStatus Pydantic
+│   │   │   └── skill_packs/       # collision_warning 能力包、工具契约和示例
 │   │   ├── orchestrator/          # LangGraph legacy 编排 + SSE 接口（端口 8001）
 │   │   │   ├── api.py             # /orchestrator/* 路由
 │   │   │   ├── graph.py           # compiled_graph
@@ -49,14 +56,17 @@ Competition/
 │   │   │   └── state.py
 │   │   ├── api/
 │   │   │   ├── v1/tasks.py        # 外部 API：/api/v1/tasks*
-│   │   │   └── internal/          # 内部工具接口（parser/extractor/validator/report）
+│   │   │   └── internal/          # 内部工具接口（parser/extractor/validator/report/evaluation）
 │   │   ├── models/task.py         # Task / AgentPlan / AgentToolCall / TaskArtifact
 │   │   ├── schemas/common.py      # TaskType / TaskStatus / StepName 枚举
 │   │   ├── services/              # task_service / pipeline_service
 │   │   ├── pipeline/              # 旧四步管线（mock 兜底）
 │   │   └── utils/                 # logger / mock_data
 │   ├── tests/
-│   │   ├── fixtures/sgp4_conjunction_case.txt   # SGP4 测试工况
+│   │   ├── fixtures/sgp4_consistent_reference_case.txt # SGP4 一致性参考工况
+│   │   ├── test_skill_pack_runtime.py           # Skill Pack 运行时
+│   │   ├── test_evaluation_harness_runtime.py   # 批量评测 Harness
+│   │   ├── test_pdf_case_assets.py              # PDF 样例原文兜底
 │   │   ├── test_agent_recommendation.py        # 处置建议 / 物理校验冲突
 │   │   ├── test_agent_runner_review_policy.py  # 缺字段不触发人工复核
 │   │   ├── test_sgp4_fixture.py                # TLE 提取
@@ -85,8 +95,11 @@ Competition/
 │   ├── package.json
 │   └── vite.config.ts
 ├── scripts/start-dev.ps1          # 一键启动（Windows）
-├── docs/方案设计.md                # 详细设计文档
-└── 测试样例及测试结果/             # 5 套真实测试样本
+├── docs/
+│   ├── 方案设计.md                # 架构与关键链路
+│   ├── MinerU-CDM复用Recipe.md    # MinerU/CDM 复用说明
+│   └── Skill-Harness产品化改造.md # Skill Pack 与 Harness 说明
+└── examples/pdf/                  # 可发布 PDF 样例
 ```
 
 ## 快速启动
@@ -116,7 +129,11 @@ uvicorn app.main:app --reload --reload-dir app --port 9000
 uvicorn app.orchestrator.api:app --reload --reload-dir app --port 8001
 ```
 
-可选：CDM 解析服务（8002）与处置建议插件（8003）见 `external/cdm-app/README.md` 与 `external/collision_agent_with_physics.py`。Windows 下也可直接运行 `scripts/start-dev.ps1`。
+可选：CDM 解析服务（8002）与处置建议插件（8003）见 `external/cdm-app/README.md` 与 `external/collision_agent_with_physics.py`。Windows 下也可直接运行：
+
+```powershell
+.\scripts\start-dev.ps1 -StopExisting
+```
 
 ### 2. 前端
 
@@ -132,12 +149,38 @@ npm run dev
 
 ## 测试工况说明
 
+后端全量回归：
+
+```powershell
+$env:PYTHONPATH='backend'
+backend\.venv\Scripts\python.exe -m unittest discover -s backend\tests -p 'test_*.py'
+```
+
+前端质量检查：
+
+```powershell
+cd frontend
+npm run lint
+npm run build
+```
+
 | 工况 | 输入 | 验证点 |
 |---|---|---|
-| 标准文本 | 中文 CDM 预警消息（事件编号 / TCA / 距离 / 概率） | 正则通道抽全关键字段，无 `missing_fields`，结论为 `orbit_maintain` 或 `continue_observe` |
-| SGP4 物理校验 | `backend/tests/fixtures/sgp4_conjunction_case.txt`（含两套 TLE：FENGYUN-1C-DEB 30671 / TEST-SAT-A 43210） | `_extract_tle_sets` 抽出 2 套 TLE，`plugin_physics_check` 返回 `consistent` 或 `conflict`，命中规则包含 `R-PHY-001` 时结论为 `data_conflict_review` |
-| 高风险 | Pc ≥ 1e-3 或 D ≤ 500 m（如 Hubble 极高风险样本） | 命中 `R-001` / `R-003`，结论 `immediate_evade`，置信度 0.9，前端红色 LED |
-| 缺字段 | 缺失 `miss_distance_m` 或 `collision_probability` | 结论 `data_insufficient`（置信度 0.45），`summary.missing_info.warnings` 反馈字段，**不触发人工复核**，`manual_review_required = false` |
+| PDF 高风险样例 | `examples/pdf/cdm_high_risk_operational_case.pdf` | MinerU/cdm-app 优先；不可用时由 `pdfminer.six` 抽取原文并进入补抽取，输出 `immediate_evade` |
+| PDF 低质量样例 | `examples/pdf/cdm_low_quality_missing_probability_case.pdf` | 缺失碰撞概率时输出数据不足，不给出过强处置结论 |
+| 标准文本 | 中文 CDM 预警消息（事件编号 / TCA / 距离 / 概率） | 正则 + LLM 双通道抽取，无 PDF 输入时不生成 MinerU 解析等级 |
+| SGP4 物理校验 | `backend/tests/fixtures/sgp4_consistent_reference_case.txt` | 有 TLE 时执行插件式物理一致性校验；缺 TLE 时状态为 `skipped` 并写明原因 |
+| 低质量多源材料 | `backend/tests/fixtures/realistic_cdm_low_quality_multisource.txt` | 字段缺失、冲突信息、原文证据和恢复策略可追溯 |
+| 字段别名归一 | 大模型返回 `primary_object`、`secondary_object`、`tca`、`miss_distance` 等自然字段名 | 归一到 `primary_object_name`、`secondary_object_name`、`tca_utc`、`miss_distance_m`，避免前端误判缺失 |
+
+当前验证基线：后端 `61` 个 unittest 用例通过；前端 `npm run lint` 和 `npm run build` 通过。Vite 在受限沙箱内可能因 Windows 原生依赖出现 `spawn EPERM`，非沙箱构建通过。
+
+## 项目亮点
+
+1. **MinerU 是结构化入口和质量信号**：不仅解析 PDF，还参与版面还原、原文溯源、质量画像和异常恢复。
+2. **Skill 让领域能力产品化**：碰撞预警不是一次性 Prompt，而是可迁移的 Skill Pack，包含契约、示例、恢复策略和工具说明。
+3. **Harness 让智能系统可验证**：字段、规则、物理一致性和报告质量可批量评测，减少“模型说了算”。
+4. **规则灵活、校验可插拔**：风险阈值可配置，SGP4 只是当前校验插件，后续可接入 STK、外部轨道服务或人工复核节点。
 
 ## API 概览
 

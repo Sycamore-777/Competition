@@ -12,6 +12,7 @@ from app.agent.mineru_quality import build_mineru_quality_profile
 from app.agent.prompts import CDM_EXTRACTION_SYSTEM_PROMPT, CDM_EXTRACTION_USER_PROMPT
 from app.agent.policy import FIELD_ALIASES
 from app.agent.report_builder import build_report
+from app.agent.skill_pack import AgentSkillPack, load_collision_warning_skill_pack
 from app.agent.tool_client import ToolClient
 from app.agent.validation_harness import ValidationHarness
 from app.config import settings
@@ -28,12 +29,58 @@ PLUGIN_STATUS_LABELS = {
     "skipped": "未执行",
 }
 
+CDM_KEY_ALIASES = {
+    "primary_object": "primary_object_name",
+    "primary_object_name": "primary_object_name",
+    "object1_name": "primary_object_name",
+    "object_1_name": "primary_object_name",
+    "object1_object_name": "primary_object_name",
+    "secondary_object": "secondary_object_name",
+    "secondary_object_name": "secondary_object_name",
+    "collision_object": "secondary_object_name",
+    "object2_name": "secondary_object_name",
+    "object_2_name": "secondary_object_name",
+    "object2_object_name": "secondary_object_name",
+    "primary_norad": "primary_norad_id",
+    "primary_norad_id": "primary_norad_id",
+    "primary_norad_cat_id": "primary_norad_id",
+    "object1_norad_cat_id": "primary_norad_id",
+    "secondary_norad": "secondary_norad_id",
+    "secondary_norad_id": "secondary_norad_id",
+    "secondary_norad_cat_id": "secondary_norad_id",
+    "object2_norad_cat_id": "secondary_norad_id",
+    "tca": "tca_utc",
+    "tca_utc": "tca_utc",
+    "miss_distance": "miss_distance_m",
+    "miss_distance_m": "miss_distance_m",
+    "miss_distance_km": "miss_distance_m",
+    "minimum_distance": "miss_distance_m",
+    "min_distance": "miss_distance_m",
+    "collision_probability": "collision_probability",
+    "pc": "collision_probability",
+    "probability_of_collision": "collision_probability",
+    "relative_speed": "relative_speed_mps",
+    "relative_speed_mps": "relative_speed_mps",
+    "relative_speed_kmps": "relative_speed_mps",
+    "relative_reference_frame": "reference_frame",
+    "reference_frame": "reference_frame",
+    "covariance": "covariance_present",
+    "covariance_present": "covariance_present",
+}
+
 
 class AgentTools:
-    def __init__(self, db: Session, client: ToolClient | None = None, skill: CollisionWarningSkill | None = None):
+    def __init__(
+        self,
+        db: Session,
+        client: ToolClient | None = None,
+        skill: CollisionWarningSkill | None = None,
+        skill_pack: AgentSkillPack | None = None,
+    ):
         self.db = db
         self.client = client or ToolClient()
-        self.skill = skill or load_collision_warning_skill()
+        self.skill_pack = skill_pack or load_collision_warning_skill_pack()
+        self.skill = skill or self.skill_pack.domain_skill
 
     async def get_task_context(self, task_id: str) -> dict[str, Any]:
         task = self.db.query(Task).filter(Task.id == task_id).first()
@@ -54,15 +101,26 @@ class AgentTools:
         input_files = context.get("task_context", {}).get("input_files", [])
         cdm_result = await self._try_cdm_app_parse(input_files)
         if cdm_result:
-            cdm_clean = cdm_result.get("cdm_clean") or {}
+            cdm_clean = _normalize_cdm_clean(cdm_result.get("cdm_clean") or {})
+            raw_text = _raw_text_from_parse_result(cdm_result)
+            if raw_text and _missing_cdm_key_fields(cdm_clean, self.skill):
+                extracted_from_text = _extract_cdm_from_text(
+                    raw_text,
+                    source=_parse_text_source(cdm_result, input_files),
+                )
+                cdm_clean = _merge_cdm_clean(cdm_clean, extracted_from_text)
             tle_sets = _extract_tles_from_input_files(input_files)
             if tle_sets:
                 cdm_clean["tle_sets"] = tle_sets
+            extractor_sources = _extractor_sources(
+                cdm_result.get("extractor_source"),
+                cdm_clean.get("_extractor_source"),
+            )
             summary = {
                 "source": "cdm-app",
                 "parse_status": cdm_result.get("parse_status"),
-                "field_count": len(cdm_clean),
-                "extractor_source": cdm_result.get("extractor_source"),
+                "field_count": _cdm_field_count(cdm_clean),
+                "extractor_source": extractor_sources,
                 "pages": cdm_result.get("pages"),
             }
             mineru_quality = build_mineru_quality_profile(
@@ -81,10 +139,14 @@ class AgentTools:
                 "cdm_clean": cdm_clean,
                 "cdm_app_task_id": cdm_result.get("cdm_app_task_id"),
                 "llm_usage": cdm_result.get("llm_usage"),
+                "raw_text": raw_text,
             }
         text_result = _try_parse_text_inputs(task_id, input_files)
         if text_result:
             return text_result
+        pdf_text_result = _try_parse_pdf_text_inputs(task_id, input_files, self.skill)
+        if pdf_text_result:
+            return pdf_text_result
         try:
             data = await self.client.post(
                 "/parser/parse",
@@ -104,9 +166,17 @@ class AgentTools:
             "tables": sum(len(page.get("tables", [])) for page in MOCK_PARSED_DOCUMENT["pages"]),
             "source": "internal-parser",
             "parse_status": "fallback",
-            "extractor_source": "PyMuPDF fallback",
+            "extractor_source": "local parser fallback",
             "pages": data.get("pages", len(MOCK_PARSED_DOCUMENT["pages"])),
         }
+        raw_text = _raw_text_from_parse_result(data)
+        cdm_clean = _extract_cdm_from_text(raw_text, source="internal-parser") if raw_text else {}
+        if cdm_clean:
+            summary["field_count"] = _cdm_field_count(cdm_clean)
+            summary["extractor_source"] = _extractor_sources(
+                summary["extractor_source"],
+                cdm_clean.get("_extractor_source"),
+            )
         return {
             "doc_id": data.get("doc_id", MOCK_PARSED_DOCUMENT["doc_id"]),
             "pages": data.get("pages", len(MOCK_PARSED_DOCUMENT["pages"])),
@@ -114,15 +184,17 @@ class AgentTools:
             "summary": summary,
             "mineru_quality": build_mineru_quality_profile(
                 parse_summary=summary,
-                cdm_clean={},
-                fields=[],
+                cdm_clean=cdm_clean,
+                fields=_cdm_clean_to_fields(cdm_clean),
                 skill=self.skill,
             ),
             "warnings": data.get("warnings", []),
+            "cdm_clean": cdm_clean,
+            "raw_text": raw_text,
         }
 
     async def extract_event_fields(self, task_id: str, context: dict[str, Any]) -> dict[str, Any]:
-        cdm_clean = context.get("parsed_document", {}).get("cdm_clean")
+        cdm_clean = _normalize_cdm_clean(context.get("parsed_document", {}).get("cdm_clean") or {})
         if cdm_clean:
             fields = _cdm_clean_to_fields(cdm_clean)
             missing = _missing_cdm_key_fields(cdm_clean, self.skill)
@@ -187,6 +259,7 @@ class AgentTools:
 
         # 直接使用本地规则推荐. Skill profile 提供阈值与规则名, 让风险口径可配置.
         recommendation = _rule_based_recommendation(fields, self.skill)
+        recommendation["skill_pack"] = self.skill_pack.summary()
         recommendation["skill_profile"] = self.skill.summary()
         recommendation["validation_harness"] = harness_report
         mineru_quality = (
@@ -210,6 +283,12 @@ class AgentTools:
             recommendation["plugin_status"] = "skipped"
             recommendation["plugin_status_label"] = _plugin_status_label("skipped")
             recommendation["plugin_error"] = sgp4_run.get("message")
+            recommendation["plugin_physics_check"] = {
+                "status": "skipped",
+                "message": sgp4_run.get("message"),
+                "missing": (sgp4_run.get("details") or {}).get("missing", []),
+            }
+            recommendation["plugin_final_suggestion"] = "未执行 SGP4，按已抽取 CDM 字段输出处置建议"
             recommendation["reasoning"] = (
                 f"{recommendation.get('reasoning', '')} {sgp4_run.get('message')}。"
             )
@@ -305,9 +384,68 @@ def _distance_to_meters(value: Any, unit: str | None = None) -> float | None:
     if number is None:
         return None
     normalized_unit = (unit or "").strip().lower()
-    if normalized_unit in {"km", "公里"}:
+    if normalized_unit in {"km", "公里", "千米"}:
         return number * 1000
     return number
+
+
+def _value_and_unit(value: Any, unit: Any = None) -> tuple[Any, str | None]:
+    if isinstance(value, dict):
+        extracted_value = (
+            value.get("value")
+            if value.get("value") is not None
+            else value.get("amount")
+            if value.get("amount") is not None
+            else value.get("distance")
+        )
+        extracted_unit = value.get("unit") or value.get("units") or unit
+        return extracted_value, str(extracted_unit) if extracted_unit is not None else None
+    if isinstance(value, str):
+        match = re.search(r"(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*(km/s|m/s|km|公里|千米|m|米|%)?", value, re.I)
+        if match:
+            return match.group(1), match.group(2) or (str(unit) if unit is not None else None)
+    return value, str(unit) if unit is not None else None
+
+
+def _distance_value_to_meters(value: Any, unit: Any = None) -> float | None:
+    distance_value, distance_unit = _value_and_unit(value, unit)
+    return _distance_to_meters(distance_value, distance_unit)
+
+
+def _speed_value_to_mps(value: Any, unit: Any = None) -> float | None:
+    speed_value, speed_unit = _value_and_unit(value, unit)
+    number = _as_float(speed_value)
+    if number is None:
+        return None
+    normalized_unit = (speed_unit or "").strip().lower()
+    if normalized_unit in {"km/s", "kmps", "公里/秒", "千米/秒"}:
+        return number * 1000
+    return number
+
+
+def _probability_value(value: Any) -> float | None:
+    probability_value, probability_unit = _value_and_unit(value)
+    number = _as_float(probability_value)
+    if number is None:
+        return None
+    if (probability_unit or "").strip() == "%":
+        return number / 100
+    if isinstance(value, str) and value.strip().endswith("%"):
+        return number / 100
+    return number
+
+
+def _bool_value(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if text in {"true", "yes", "y", "1", "包含", "有", "present", "supplied"}:
+        return True
+    if text in {"false", "no", "n", "0", "不包含", "无", "absent", "missing"}:
+        return False
+    return None
 
 
 def _format_probability(value: float | None) -> str:
@@ -323,6 +461,136 @@ def _format_distance(value_m: float | None) -> str:
         return f"{value_m / 1000:.3g} km"
     number = f"{value_m:.1f}".rstrip("0").rstrip(".")
     return f"{number} m"
+
+
+def _raw_text_from_parse_result(result: dict[str, Any]) -> str:
+    candidates = [
+        result.get("raw_text"),
+        result.get("text"),
+        result.get("content"),
+        result.get("markdown"),
+        result.get("raw_markdown"),
+        result.get("document_text"),
+    ]
+    for candidate in candidates:
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate
+    pages = result.get("pages")
+    if isinstance(pages, list):
+        chunks: list[str] = []
+        for page in pages:
+            if not isinstance(page, dict):
+                continue
+            page_text = page.get("text") or page.get("content")
+            if isinstance(page_text, str) and page_text.strip():
+                chunks.append(page_text)
+            for paragraph in page.get("paragraphs") or []:
+                if isinstance(paragraph, str) and paragraph.strip():
+                    chunks.append(paragraph)
+                elif isinstance(paragraph, dict) and isinstance(paragraph.get("text"), str):
+                    chunks.append(paragraph["text"])
+        return "\n".join(chunks).strip()
+    return ""
+
+
+def _cdm_field_count(cdm_clean: dict[str, Any]) -> int:
+    cdm_clean = _normalize_cdm_clean(cdm_clean)
+    return len([key for key in cdm_clean if not key.startswith("_")])
+
+
+def _parse_text_source(result: dict[str, Any], input_files: list[dict[str, Any]]) -> str:
+    source = result.get("source") or result.get("filename") or result.get("file_name")
+    if source:
+        return str(source)
+    names = [str(item.get("original_name") or Path(str(item.get("stored_path") or "")).name) for item in input_files]
+    names = [name for name in names if name and name != "."]
+    return " + ".join(names) if names else "cdm-parser"
+
+
+def _canonical_cdm_key(key: Any) -> str:
+    text = str(key).strip()
+    return CDM_KEY_ALIASES.get(text.lower(), text)
+
+
+def _normalize_cdm_clean(cdm: dict[str, Any] | None) -> dict[str, Any]:
+    if not cdm:
+        return {}
+
+    normalized: dict[str, Any] = {}
+    distance_unit = (
+        cdm.get("miss_distance_unit")
+        or cdm.get("minimum_distance_unit")
+        or cdm.get("distance_unit")
+    )
+    speed_unit = cdm.get("relative_speed_unit") or cdm.get("speed_unit")
+
+    for raw_key, raw_value in cdm.items():
+        if raw_value in (None, ""):
+            continue
+        key = str(raw_key).strip()
+        canonical_key = _canonical_cdm_key(key)
+
+        if key.startswith("_"):
+            normalized[key] = raw_value
+            continue
+        if canonical_key in {"tle_sets", "message_id", "conjunction_id"}:
+            normalized.setdefault(canonical_key, raw_value)
+            continue
+        if canonical_key in {"primary_object_name", "secondary_object_name", "reference_frame", "tca_utc"}:
+            normalized.setdefault(canonical_key, str(raw_value).strip())
+            continue
+        if canonical_key in {"primary_norad_id", "secondary_norad_id"}:
+            normalized.setdefault(canonical_key, str(raw_value).strip())
+            continue
+        if canonical_key == "miss_distance_m":
+            unit = "km" if key.lower().endswith("_km") else distance_unit
+            meters = _distance_value_to_meters(raw_value, unit)
+            if meters is not None:
+                normalized[canonical_key] = meters
+            continue
+        if canonical_key == "relative_speed_mps":
+            unit = "km/s" if key.lower().endswith("_kmps") else speed_unit
+            speed = _speed_value_to_mps(raw_value, unit)
+            if speed is not None:
+                normalized[canonical_key] = speed
+            continue
+        if canonical_key == "collision_probability":
+            probability = _probability_value(raw_value)
+            if probability is not None:
+                normalized[canonical_key] = probability
+            continue
+        if canonical_key == "covariance_present":
+            present = _bool_value(raw_value)
+            if present is not None:
+                normalized[canonical_key] = present
+            continue
+        if canonical_key not in normalized:
+            normalized[canonical_key] = raw_value
+
+    return normalized
+
+
+def _merge_cdm_clean(base: dict[str, Any], extracted: dict[str, Any]) -> dict[str, Any]:
+    merged = _normalize_cdm_clean(base)
+    for key, value in _normalize_cdm_clean(extracted).items():
+        if key.startswith("_"):
+            if value not in (None, ""):
+                merged[key] = value
+            continue
+        if merged.get(key) in (None, "") and value not in (None, ""):
+            merged[key] = value
+    return merged
+
+
+def _extractor_sources(primary: Any, supplemental: Any) -> str:
+    sources: list[str] = []
+    for value in (primary, supplemental):
+        if value in (None, ""):
+            continue
+        text = str(value)
+        if text not in sources:
+            sources.append(text)
+    return " + ".join(sources) if sources else "unknown"
 
 
 def _try_parse_text_inputs(task_id: str, input_files: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -344,10 +612,52 @@ def _try_parse_text_inputs(task_id: str, input_files: list[dict[str, Any]]) -> d
         "parsed_document_ref": f"text-{task_id}",
         "summary": {
             "source": "text-input",
-            "field_count": len([key for key in cdm_clean if not key.startswith("_")]),
+            "field_count": _cdm_field_count(cdm_clean),
             "extractor_source": "text-pattern",
         },
         "warnings": [] if cdm_clean else ["文本中未识别到 CDM 关键字段。"],
+        "cdm_clean": cdm_clean,
+        "raw_text": text,
+    }
+
+
+def _try_parse_pdf_text_inputs(
+    task_id: str,
+    input_files: list[dict[str, Any]],
+    skill: CollisionWarningSkill,
+) -> dict[str, Any] | None:
+    text_chunks: list[tuple[str, str]] = []
+    for item in input_files:
+        loaded = _read_pdf_text_input_file(item)
+        if loaded:
+            text_chunks.append(loaded)
+
+    if not text_chunks:
+        return None
+
+    source = " + ".join(source for source, _text in text_chunks)
+    text = "\n\n".join(chunk for _source, chunk in text_chunks)
+    cdm_clean = _extract_cdm_from_text(text, source=source)
+    summary = {
+        "source": "pdf-text-fallback",
+        "field_count": _cdm_field_count(cdm_clean),
+        "extractor_source": _extractor_sources("pdfminer.six fallback", cdm_clean.get("_extractor_source")),
+        "parse_status": "fallback",
+        "pages": None,
+    }
+    fields = _cdm_clean_to_fields(cdm_clean)
+    return {
+        "doc_id": f"pdf-text-{task_id}",
+        "pages": None,
+        "parsed_document_ref": f"pdf-text-{task_id}",
+        "summary": summary,
+        "mineru_quality": build_mineru_quality_profile(
+            parse_summary=summary,
+            cdm_clean=cdm_clean,
+            fields=fields,
+            skill=skill,
+        ),
+        "warnings": [] if cdm_clean else ["PDF 文本兜底未识别到 CDM 关键字段。"],
         "cdm_clean": cdm_clean,
         "raw_text": text,
     }
@@ -357,21 +667,21 @@ def _extract_cdm_from_text(text: str, *, source: str = "text-input") -> dict[str
     regex_cdm = _extract_cdm_from_text_regex(text, source=source)
     llm_cdm = _extract_cdm_with_llm(text)
     if not llm_cdm:
-        return regex_cdm
+        return _normalize_cdm_clean(regex_cdm)
 
-    cdm = {
+    cdm = _normalize_cdm_clean({
         key: value
         for key, value in llm_cdm.items()
         if value not in (None, "")
-    }
+    })
     cdm["_evidence_source"] = source
     cdm["_extractor_source"] = "llm"
-    for key, value in regex_cdm.items():
+    for key, value in _normalize_cdm_clean(regex_cdm).items():
         if key == "tle_sets" or key.startswith("_"):
             cdm.setdefault(key, value)
         elif cdm.get(key) in (None, "") and value not in (None, ""):
             cdm[key] = value
-    return cdm
+    return _normalize_cdm_clean(cdm)
 
 
 def _extract_cdm_from_text_regex(text: str, *, source: str = "text-input") -> dict[str, Any]:
@@ -482,6 +792,25 @@ def _read_text_input_file(item: dict[str, Any]) -> tuple[str, str] | None:
     if not text.strip():
         return None
     return item.get("original_name") or path.name or "text-input", text
+
+
+def _read_pdf_text_input_file(item: dict[str, Any]) -> tuple[str, str] | None:
+    file_type = str(item.get("file_type") or "").lower()
+    stored_path = item.get("stored_path") or ""
+    path = Path(stored_path)
+    if file_type != ".pdf" or not stored_path or not path.exists():
+        return None
+    try:
+        from pdfminer.high_level import extract_text
+    except Exception:
+        return None
+    try:
+        text = extract_text(str(path))
+    except Exception:
+        return None
+    if not text.strip():
+        return None
+    return item.get("original_name") or path.name or "pdf-input", text
 
 
 def _extract_tles_from_input_files(input_files: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
@@ -779,6 +1108,7 @@ def _harness_run(harness_report: dict[str, Any], check_id: str) -> dict[str, Any
 
 
 def _cdm_clean_to_fields(cdm: dict[str, Any]) -> list[dict[str, Any]]:
+    cdm = _normalize_cdm_clean(cdm)
     labels = {
         "message_id": ("事件编号", ""),
         "conjunction_id": ("交会事件编号", ""),
@@ -816,6 +1146,7 @@ def _cdm_clean_to_fields(cdm: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _missing_cdm_key_fields(cdm: dict[str, Any], skill: CollisionWarningSkill | None = None) -> list[str]:
+    cdm = _normalize_cdm_clean(cdm)
     skill = skill or load_collision_warning_skill()
     required = skill.required_cdm_keys or [
         "primary_object_name",

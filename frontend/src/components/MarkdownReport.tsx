@@ -80,7 +80,7 @@ export function MarkdownReport({ markdown }: MarkdownReportProps) {
       {blocks.map((block, index) => {
         if (block.type === "heading" && block.level === 2) {
           return (
-            <h2 key={index} className="text-xl font-semibold tracking-tight text-foreground">
+            <h2 key={index} className="text-xl font-semibold text-foreground">
               {block.text}
             </h2>
           );

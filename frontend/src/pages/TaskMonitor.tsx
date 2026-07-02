@@ -53,7 +53,7 @@ export function TaskMonitor() {
   const [activeTaskId, setActiveTaskId] = useState(urlTaskId ?? "");
   const [loading, setLoading] = useState(false);
   const [approving, setApproving] = useState(false);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef<number>(0);
 

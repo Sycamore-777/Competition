@@ -46,7 +46,7 @@ uv pip install --python ../../backend/.venv/Scripts/python.exe -r requirements.t
 uv pip install --python ../../backend/.venv/Scripts/python.exe "magic-pdf[full]" huggingface_hub
 ```
 
-如果本机安装 `magic-pdf[full]` 比较慢，可以先只装 `PyMuPDF` 跑 fallback 文本解析，但图片型 PDF 和复杂版式效果会弱很多。
+如果本机安装 `magic-pdf[full]` 比较慢，可以先依赖后端内置的 `pdfminer.six` 做文本型 PDF 原文兜底；图片型 PDF 和复杂版式仍建议启用 MinerU/OCR。
 
 ## 3. 安装前端依赖
 

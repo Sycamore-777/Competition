@@ -63,6 +63,7 @@ class ActionRecommendation(BaseModel):
     reasoning: str
     matched_rules: list[MatchedRule]
     multi_agent_eval: MultiAgentEval | None = None
+    skill_pack: dict[str, Any] | None = None
     skill_profile: dict[str, Any] | None = None
     validation_harness: dict[str, Any] | None = None
     mineru_quality: dict[str, Any] | None = None

@@ -8,7 +8,8 @@ from typing import Any
 from app.config import settings
 
 
-DEFAULT_SKILL_PROFILE = Path(__file__).resolve().parent / "skills" / "collision_warning_v1.json"
+DEFAULT_SKILL_PROFILE = Path(__file__).resolve().parent / "skill_packs" / "collision_warning" / "profile.json"
+LEGACY_SKILL_PROFILE = Path(__file__).resolve().parent / "skills" / "collision_warning_v1.json"
 
 
 @dataclass(frozen=True)
@@ -75,5 +76,9 @@ class CollisionWarningSkill:
 
 def load_collision_warning_skill(profile_path: str | Path | None = None) -> CollisionWarningSkill:
     path = Path(profile_path or settings.AGENT_SKILL_PROFILE_PATH or DEFAULT_SKILL_PROFILE)
+    if path.is_dir():
+        path = path / "profile.json"
+    if not path.exists() and path == DEFAULT_SKILL_PROFILE:
+        path = LEGACY_SKILL_PROFILE
     data = json.loads(path.read_text(encoding="utf-8"))
     return CollisionWarningSkill(data)

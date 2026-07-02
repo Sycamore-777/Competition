@@ -17,7 +17,7 @@ function NavItem({ to, label, code }: { to: string; label: string; code: string 
       )}
     >
       <span className={cn("h-1.5 w-1.5 rounded-full", isActive ? "bg-primary" : "bg-muted-foreground/40 group-hover:bg-foreground/70")} />
-      <span className="font-mono tracking-tight">{label}</span>
+      <span className="font-mono">{label}</span>
       <span className="mono-label hidden sm:inline opacity-60">/{code}</span>
       {isActive && (
         <span className="absolute -bottom-px left-3 right-3 h-px bg-primary" />

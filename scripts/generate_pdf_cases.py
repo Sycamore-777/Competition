@@ -9,7 +9,7 @@ from reportlab.pdfgen import canvas
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_DIR = ROOT / "backend" / "tests" / "fixtures"
-OUTPUT_DIR = ROOT / "output" / "pdf"
+OUTPUT_DIR = ROOT / "examples" / "pdf"
 
 
 CASES = [

@@ -60,8 +60,10 @@ def _fallback_level(parse_summary: dict[str, Any]) -> str:
         return "magic_pdf_ocr"
     if "magic" in haystack:
         return "magic_pdf"
-    if "pymupdf" in haystack or "fallback" in haystack:
-        return "pymupdf_fallback"
+    if "pdfminer" in haystack:
+        return "pdfminer_fallback"
+    if "local parser" in haystack or "internal-parser" in haystack or "fallback" in haystack:
+        return "local_parser_fallback"
     if "text-input" in source:
         return "text_input"
     if "mineru" in haystack or "cdm-app" in source:
@@ -74,7 +76,8 @@ def _pipeline_attempts(fallback_level: str) -> list[dict[str, str]]:
         ("MinerU API", "mineru_api"),
         ("magic-pdf txt/auto", "magic_pdf"),
         ("magic-pdf ocr", "magic_pdf_ocr"),
-        ("PyMuPDF fallback", "pymupdf_fallback"),
+        ("pdfminer.six fallback", "pdfminer_fallback"),
+        ("local parser fallback", "local_parser_fallback"),
     ]
     if fallback_level == "text_input":
         return [{"stage": "文本输入解析", "status": "completed"}]
@@ -109,8 +112,10 @@ def _recovery_summary(profile: dict[str, Any]) -> str:
         prefix = "MinerU API 未完成后降级至 magic-pdf 解析"
     elif fallback_level == "magic_pdf_ocr":
         prefix = "MinerU API 未完成后降级至 magic-pdf OCR 解析"
-    elif fallback_level == "pymupdf_fallback":
-        prefix = "MinerU 链路不可用后降级至 PyMuPDF fallback"
+    elif fallback_level == "pdfminer_fallback":
+        prefix = "MinerU 链路不可用后降级至 pdfminer.six PDF 原文兜底"
+    elif fallback_level == "local_parser_fallback":
+        prefix = "MinerU 链路不可用后降级至本地解析兜底"
     elif fallback_level == "text_input":
         prefix = "文本输入未经过 PDF 版式解析"
     else:

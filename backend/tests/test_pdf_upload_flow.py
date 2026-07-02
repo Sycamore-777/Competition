@@ -128,6 +128,120 @@ FENGYUN-1C-DEB 将与 NOR AD 编号为 43210 的卫星 TEST-SAT-A 在 2026 年 4
 
         self.assertNotIn("mineru_quality", recommendation)
 
+    async def test_pdf_parser_raw_text_is_rechecked_by_llm_and_regex_before_missing_fields(self):
+        from app.agent.tools import AgentTools
+
+        raw_text = """CDM MESSAGE
+OBJECT1_OBJECT_NAME: SENTINEL-A
+OBJECT1_NORAD_CAT_ID: 48274
+OBJECT2_OBJECT_NAME: CZ-2D DEB
+OBJECT2_NORAD_CAT_ID: 30671
+TCA: 2026-06-14T09:32:10Z
+MISS_DISTANCE: 842.5 m
+COLLISION_PROBABILITY: 1.8e-4
+"""
+
+        class FakeClient:
+            async def parse_cdm_pdf(self, file_path: str):
+                return {
+                    "task_id": "mineru-task-raw",
+                    "pages": 1,
+                    "parse_status": "completed",
+                    "extractor_source": "MinerU API",
+                    "raw_text": raw_text,
+                    "cdm_clean": {},
+                }
+
+            async def post(self, path, task_id, payload):
+                raise RuntimeError("internal extractor unavailable")
+
+        llm_result = {
+            "primary_object_name": "SENTINEL-A",
+            "secondary_object_name": "CZ-2D DEB",
+            "tca_utc": "2026-06-14T09:32:10Z",
+            "miss_distance_m": 842.5,
+            "collision_probability": 0.00018,
+        }
+        tools = AgentTools(db=None, client=FakeClient())
+        with patch("app.agent.tools._chat_completion_json", return_value=llm_result):
+            parsed = await tools.parse_document(
+                "task-pdf-raw",
+                {
+                    "task_context": {
+                        "input_files": [
+                            {
+                                "original_name": "warning.pdf",
+                                "stored_path": r"D:\data\raw\task-pdf-raw\warning.pdf",
+                                "file_type": ".pdf",
+                                "size": len(raw_text),
+                            }
+                        ]
+                    }
+                },
+            )
+            extracted = await tools.extract_event_fields("task-pdf-raw", {"parsed_document": parsed})
+
+        field_map = {field["name"]: field["value"] for field in extracted["fields"]}
+        self.assertEqual(parsed["summary"]["extractor_source"], "MinerU API + llm")
+        self.assertEqual(field_map["目标标识"], "SENTINEL-A")
+        self.assertEqual(field_map["碰撞对象"], "CZ-2D DEB")
+        self.assertEqual(field_map["最近接近时间"], "2026-06-14T09:32:10Z")
+        self.assertEqual(field_map["最小距离"], 842.5)
+        self.assertEqual(field_map["碰撞概率"], 0.00018)
+        self.assertEqual(extracted["missing_fields"], [])
+
+    async def test_pdf_upload_uses_local_pdf_text_fallback_when_cdm_app_is_unavailable(self):
+        from app.agent.tools import AgentTools
+
+        raw_text = """CDM MESSAGE
+OBJECT1_OBJECT_NAME: SENTINEL-A
+OBJECT1_NORAD_CAT_ID: 48274
+OBJECT2_OBJECT_NAME: CZ-2D DEB
+OBJECT2_NORAD_CAT_ID: 30671
+TCA: 2026-06-14T09:32:10Z
+MISS_DISTANCE: 842.5 m
+COLLISION_PROBABILITY: 1.8e-4
+"""
+
+        class FakeClient:
+            async def parse_cdm_pdf(self, file_path: str):
+                return None
+
+            async def post(self, path, task_id, payload):
+                raise RuntimeError("internal parser unavailable")
+
+        tools = AgentTools(db=None, client=FakeClient())
+        with (
+            patch("app.agent.tools._read_pdf_text_input_file", return_value=("warning.pdf", raw_text)),
+            patch("app.agent.tools._chat_completion_json", return_value=None),
+        ):
+            parsed = await tools.parse_document(
+                "task-local-pdf",
+                {
+                    "task_context": {
+                        "input_files": [
+                            {
+                                "original_name": "warning.pdf",
+                                "stored_path": r"D:\data\raw\task-local-pdf\warning.pdf",
+                                "file_type": ".pdf",
+                                "size": len(raw_text),
+                            }
+                        ]
+                    }
+                },
+            )
+            extracted = await tools.extract_event_fields("task-local-pdf", {"parsed_document": parsed})
+
+        field_map = {field["name"]: field["value"] for field in extracted["fields"]}
+        self.assertEqual(parsed["summary"]["source"], "pdf-text-fallback")
+        self.assertEqual(parsed["summary"]["extractor_source"], "pdfminer.six fallback + regex")
+        self.assertEqual(field_map["目标标识"], "SENTINEL-A")
+        self.assertEqual(field_map["碰撞对象"], "CZ-2D DEB")
+        self.assertEqual(field_map["最近接近时间"], "2026-06-14T09:32:10Z")
+        self.assertEqual(field_map["最小距离"], 842.5)
+        self.assertEqual(field_map["碰撞概率"], 0.00018)
+        self.assertEqual(extracted["missing_fields"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

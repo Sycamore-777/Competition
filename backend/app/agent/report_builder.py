@@ -240,13 +240,17 @@ def _build_harness_section(action_recommendation: dict[str, Any]) -> str:
     runs = harness.get("runs") or []
     if not runs:
         return ""
+    pack = action_recommendation.get("skill_pack") or {}
     skill = action_recommendation.get("skill_profile") or harness.get("skill_profile") or {}
     lines = [
         "\n### Skill / Harness 校验摘要",
         "",
+        f"- Skill Pack: {pack.get('pack_id', 'collision-warning-cdm')}",
         f"- Skill: {skill.get('name', 'collision-warning')} ({skill.get('version', 'unknown')})",
         f"- Harness 状态: {summary.get('overall_status', 'unknown')}",
     ]
+    if pack.get("tool_contracts"):
+        lines.append(f"- 工具契约: {', '.join(pack.get('tool_contracts') or [])}")
     for run in runs:
         lines.append(
             f"- {run.get('name')}: {run.get('status')}，{run.get('message')}"

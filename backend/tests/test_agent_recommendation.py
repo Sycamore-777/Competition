@@ -5,6 +5,20 @@ from unittest.mock import patch
 from importlib.util import find_spec
 
 
+TEST_TLE_SETS = {
+    "30671": {
+        "line1": "1 30671U 99025C   26112.50000000  .00000023  00000-0  28098-4 0  4753",
+        "line2": "2 30671  34.2682 331.5174 1849676 331.7664  19.3264 10.82419157413660",
+        "source": "test",
+    },
+    "43210": {
+        "line1": "1 43210U 18001A   26112.50000000  .00000023  00000-0  28098-4 0  4753",
+        "line2": "2 43210  34.2682 331.5174 1849676 331.7664  49.3264 10.82419157413663",
+        "source": "test",
+    },
+}
+
+
 class AgentRecommendationTests(unittest.IsolatedAsyncioTestCase):
     async def test_plugin_unavailable_status_is_written_in_chinese(self):
         from app.agent.tools import AgentTools
@@ -40,6 +54,7 @@ class AgentRecommendationTests(unittest.IsolatedAsyncioTestCase):
                         "primary_norad_id": "30671",
                         "secondary_norad_id": "43210",
                         "tca_utc": "2026-04-23T11:45:00Z",
+                        "tle_sets": TEST_TLE_SETS,
                     },
                 }
             },
@@ -73,7 +88,8 @@ class AgentRecommendationTests(unittest.IsolatedAsyncioTestCase):
                     "fields": [
                         {"name": "最小距离", "value": 842.5, "unit": "m"},
                         {"name": "碰撞概率", "value": 0.00018, "unit": ""},
-                    ]
+                    ],
+                    "cdm_clean": {"tle_sets": TEST_TLE_SETS},
                 }
             },
         )
@@ -114,7 +130,8 @@ class AgentRecommendationTests(unittest.IsolatedAsyncioTestCase):
                         {"name": "最近接近时间", "value": "2026-04-23T11:45:00Z", "unit": ""},
                         {"name": "最小距离", "value": 842.5, "unit": "m"},
                         {"name": "碰撞概率", "value": 0.00018, "unit": ""},
-                    ]
+                    ],
+                    "cdm_clean": {"tle_sets": TEST_TLE_SETS},
                 }
             },
         )
@@ -329,6 +346,7 @@ class AgentRecommendationTests(unittest.IsolatedAsyncioTestCase):
                         "tca_utc": "2026-04-23T11:45:00Z",
                         "miss_distance_m": 842.5,
                         "collision_probability": 0.00018,
+                        "tle_sets": TEST_TLE_SETS,
                     },
                 }
             },
@@ -389,6 +407,30 @@ TEST-SAT-A
         messages = llm_call.call_args.args[0]
         self.assertEqual(messages[0]["content"], prompts.CDM_EXTRACTION_SYSTEM_PROMPT)
         self.assertIn("请抽取", messages[1]["content"])
+
+    def test_text_parser_normalizes_llm_alias_keys_before_missing_field_check(self):
+        from app.agent.tools import _cdm_clean_to_fields, _extract_cdm_from_text, _missing_cdm_key_fields
+
+        llm_cdm = {
+            "primary_object": "EARTH-OBS-7",
+            "secondary_object": "CZ-2D DEB",
+            "tca": "2026-06-14T09:32:10Z",
+            "miss_distance": {"value": 0.482, "unit": "km"},
+            "collision_probability": "1.70E-03",
+        }
+
+        with patch("app.agent.tools._chat_completion_json", return_value=llm_cdm):
+            cdm = _extract_cdm_from_text("模型可读但正则不稳定的 PDF 文本片段", source="warning.pdf")
+
+        field_map = {field["name"]: field["value"] for field in _cdm_clean_to_fields(cdm)}
+        self.assertEqual(cdm["primary_object_name"], "EARTH-OBS-7")
+        self.assertEqual(cdm["secondary_object_name"], "CZ-2D DEB")
+        self.assertEqual(cdm["tca_utc"], "2026-06-14T09:32:10Z")
+        self.assertEqual(cdm["miss_distance_m"], 482.0)
+        self.assertEqual(cdm["collision_probability"], 0.0017)
+        self.assertEqual(field_map["目标标识"], "EARTH-OBS-7")
+        self.assertEqual(field_map["最小距离"], 482.0)
+        self.assertEqual(_missing_cdm_key_fields(cdm), [])
 
     async def test_exact_text_input_physics_conflict_keeps_report_conclusion_consistent(self):
         if find_spec("sgp4") is None:

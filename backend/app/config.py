@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     OPENAI_MAX_TOKENS: int = 800
     OPENAI_TIMEOUT_SECONDS: float = 120.0
     AGENT_PLAN_REQUIRED: bool = False
+    AGENT_SKILL_PACK_PATH: Path | None = None
     AGENT_SKILL_PROFILE_PATH: Path | None = None
     INTERNAL_API_BASE_URL: str = "http://127.0.0.1:9000"
     COLLAB_API_BASE_URL: str = "http://127.0.0.1:9000/internal"

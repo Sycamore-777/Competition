@@ -1,0 +1,14 @@
+{
+  "tool_id": "report.build_markdown",
+  "purpose": "生成可追溯处置简报，展示字段、证据、规则、Skill Pack 与 Harness 摘要。",
+  "input_schema": {
+    "extracted_fields": "字段与证据",
+    "action_recommendation": "处置建议、规则、校验结果",
+    "agent_trace": "Agent plan 与工具调用轨迹"
+  },
+  "output_schema": {
+    "report_markdown": "业务复核可读的 Markdown 简报",
+    "report_path": "落盘 JSON 报告路径"
+  },
+  "failure_policy": "missing_fields"
+}

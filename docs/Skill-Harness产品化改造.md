@@ -1,88 +1,105 @@
-# Skill / Harness 产品化改造说明
+# Skill Pack / Harness 产品化改造说明
 
 ## 结论
 
-这个项目适合融入 Skill 和 Harness 技术，而且这是从比赛 demo 走向产品化智能系统的关键一步。
+当前项目已经从“借用 Skill / Harness 概念”升级为更贴近官方口径的落地形态：
 
-- **Skill** 负责沉淀领域知识：字段口径、风险阈值、规则名称、证据要求、MinerU 解析定位、可采信等级。
-- **Harness** 负责统一验证过程：CDM schema 校验、SGP4 物理校验，以及未来的精密星历、雷达观测、光学观测、协方差一致性校验。
+- **Skill Pack**：一个可复用能力包，包含 `SKILL.md`、领域 profile、工具契约、恢复策略和样例。
+- **Domain Skill Profile**：Skill Pack 内部的业务配置，负责字段、别名、阈值、规则和 check 列表。
+- **Validation Harness**：运行时校验框架，负责执行 CDM schema、SGP4 以及后续扩展 check。
+- **Evaluation Harness**：评测外壳，负责加载案例、按产品评测维度打分、输出 scorecard 和 Markdown 评测报告。
 
-改造后，系统不再只是“Agent 调几个工具”，而是变成“领域 Skill 驱动的 Agent + 可扩展验证 Harness”。这更接近真实产品：可配置、可评测、可扩展、可审计。
+这样讲更严谨：系统不是简单把 JSON 叫 Skill，也不是把 SGP4 函数叫 Harness，而是把“可复用能力包”和“可复现评测外壳”都落到了代码里。
 
 ## 本次已落地的代码改造
 
 | 文件 | 作用 |
 | --- | --- |
-| `backend/app/agent/skills/collision_warning_v1.json` | 默认领域 Skill，定义 MinerU 角色、必需字段、风险阈值、规则、Harness 校验项和扩展点 |
-| `backend/app/agent/domain_skill.py` | Skill profile 加载器，支持通过 `AGENT_SKILL_PROFILE_PATH` 切换领域配置 |
-| `backend/app/agent/validation_harness.py` | Validation Harness，统一调度 CDM schema 校验和 SGP4 物理校验 |
-| `backend/app/agent/tools.py` | `recommend_action` 改为先跑 Harness，再按 Skill 阈值生成规则结论 |
-| `backend/app/agent/report_builder.py` | Markdown 报告新增 Skill / Harness 校验摘要 |
-| `backend/app/schemas/task.py` | API response schema 新增 `skill_profile`、`validation_harness`、`plugin_llm_usage` 等字段 |
-| `frontend/src/types/task.ts` | 前端类型补齐 Skill / Harness 字段 |
-| `backend/tests/test_skill_harness_productization.py` | 验证阈值可配置和 Harness 校验项输出 |
+| `backend/app/agent/skill_packs/collision_warning/SKILL.md` | Skill Pack 的触发条件、执行步骤、必需输出和恢复原则 |
+| `backend/app/agent/skill_packs/collision_warning/profile.json` | 领域 profile：字段、阈值、规则、Harness check 和扩展点 |
+| `backend/app/agent/skill_packs/collision_warning/tool_contracts/*.json` | MinerU、校验、报告等工具的输入输出契约 |
+| `backend/app/agent/skill_packs/collision_warning/recovery_policy.json` | MinerU 不可用、纯文本输入、字段缺失、物理冲突时的恢复策略 |
+| `backend/app/agent/skill_packs/collision_warning/examples/*.json` | Skill Pack 自带样例，用于复用和评测 |
+| `backend/app/agent/skill_pack.py` | Skill Pack 加载器，支持 `AGENT_SKILL_PACK_PATH` 切换 |
+| `backend/app/agent/validation_harness.py` | 运行时 Validation Harness，执行 profile 中配置的 check |
+| `backend/app/agent/evaluation_harness.py` | Evaluation Harness，按评测维度生成 scorecard |
+| `backend/app/agent/evaluation_cases/collision_warning_cases.json` | 默认评测案例 |
+| `backend/app/api/internal/evaluation.py` | 内部评测 API：暴露 harness 元数据和评测入口 |
+| `backend/tests/test_skill_pack_runtime.py` | 验证 Skill Pack 形态和运行时挂载 |
+| `backend/tests/test_evaluation_harness_runtime.py` | 验证 Evaluation Harness 案例加载、评测和 Markdown 输出 |
+| `backend/tests/test_evaluation_api.py` | 验证内部评测 API 可用 |
 
 ## 架构变化
 
 ```mermaid
 flowchart LR
-    Input["CDM PDF / 文本 / TLE"] --> MinerU["MinerU / cdm-app\nPDF 文档理解"]
-    Input --> Text["文本正则 + LLM"]
-    MinerU --> Skill["Collision Warning Skill\n字段 / 阈值 / 规则 / 证据口径"]
-    Text --> Skill
-    Skill --> Harness["Validation Harness"]
-    Harness --> Schema["CDM schema 校验"]
-    Harness --> SGP4["SGP4 物理校验"]
-    Harness --> Future["精密星历 / 雷达 / 光学 / 协方差"]
-    Skill --> Rules["可配置风险规则"]
-    Schema --> Decision["处置建议 + 可采信等级"]
+    Input["CDM PDF / 文本 / TLE"] --> MinerU["MinerU / magic-pdf\nPDF 文档理解"]
+    Input --> PdfText["pdfminer.six\nPDF 原文兜底"]
+    Input --> Text["文本正则 + LLM 抽取"]
+    MinerU --> Clean["cdm_clean\n统一中间表示"]
+    PdfText --> Clean
+    Text --> Clean
+    Clean --> Pack["Skill Pack\nSKILL.md / profile / contracts / examples"]
+    Pack --> Rules["可配置风险规则"]
+    Pack --> Validation["Validation Harness"]
+    Validation --> Schema["CDM schema"]
+    Validation --> SGP4["SGP4"]
+    Validation --> Future["精密星历 / 雷达 / 光学 / 协方差"]
+    Rules --> Decision["处置建议 + 证据链"]
+    Schema --> Decision
     SGP4 --> Decision
     Future --> Decision
-    Rules --> Decision
-    Decision --> Report["JSON + Markdown + 审计日志"]
+    Decision --> Report["JSON + Markdown 报告"]
+    Report --> Eval["Evaluation Harness\n产品评测 scorecard"]
 ```
 
 ## 为什么这会让项目更像产品
 
-1. **配置化**  
-   风险阈值、必需字段、规则名称和校验项不再散落在代码里，可通过 Skill profile 调整。
+1. **可复用**
+   能力不再散落在代码里，而是以 Skill Pack 形式组织，包含说明、配置、契约、恢复策略和样例。
 
-2. **可扩展**  
-   SGP4 不再是唯一校验方式，而是 Harness 中的一个 check。后续可接入精密星历、雷达观测、光学观测和协方差校验。
+2. **可配置**
+   风险阈值、必需字段、规则名称和校验项由 profile 管理，可通过 `AGENT_SKILL_PACK_PATH` 或 `AGENT_SKILL_PROFILE_PATH` 切换。
 
-3. **可评测**  
-   每个校验项都有 `check_id`、状态、说明和输出。系统可以统计哪些样例通过、哪些冲突、哪些跳过。
+3. **可扩展**
+   SGP4 只是 Validation Harness 的一个 check。后续可接入精密星历、雷达观测、光学观测和协方差一致性。
 
-4. **可解释**  
-   最终报告同时展示规则命中和 Harness 校验摘要，能说明“为什么这么建议”和“这个建议是否可信”。
+4. **可评测**
+   Evaluation Harness 将产品评测维度固化为 scorecard，支持案例级得分、维度平均分和 Markdown 评测报告。
 
-5. **可迁移**  
-   将来要扩展到发射窗口分析、在轨异常处置、轨道保持评估，只需要新增 Skill profile 和 Harness check，而不是重写 Agent。
+5. **可审计**
+   最终报告展示 Skill Pack、规则命中、Harness check、MinerU 质量画像和 Agent 工具调用摘要。
 
-## 后续建议
+## 面向产品评测的新增改进
 
-## 面向评分规则的新增产品改进
-
-| 评分维度 | 已补强能力 | 产品价值 |
+| 评测维度 | 已补强能力 | 产品价值 |
 | --- | --- | --- |
-| 复杂文档解析与结构化输出 | 新增真实 CDM 文本样例，覆盖 CCSDS 风格字段、表格残片、OCR 恢复文本和 TLE | 不再依赖“答案已经整理好”的测试输入 |
-| 信息抽取、清洗与可追溯 | 报告新增字段证据链，连接字段来源、规则命中和 Harness check | 可回答“字段从哪里来、为什么影响结论” |
-| 难点场景攻克与技术创新 | Skill + Harness + MinerU 质量画像组合 | 从工具调用升级为可评测智能系统 |
-| Agent 任务规划与自动执行 | 解析结果携带恢复路径和质量等级 | 异常恢复不再隐藏在日志中 |
-| MinerU 工具调用与异常恢复 | 新增 `mineru_quality`，记录 API、magic-pdf、OCR、PyMuPDF fallback 路径 | 让 MinerU 在产品界面和报告中成为显性能力 |
-| 系统稳定性与工程可复现 | 新增 Harness 批量评测模块，可统计执行率、冲突率、缺失数据率 | 支撑样例集回归和比赛验收 |
-| 开源共享与产业生态价值 | 新增 `docs/MinerU-CDM复用Recipe.md` | 将项目沉淀为可复用行业 Recipe |
+| 复杂文档解析与结构化输出 | Skill Pack 强制 PDF 输入优先经过 MinerU，Evaluation Harness 检查字段覆盖 | 证明复杂文档能进入统一结构 |
+| 信息抽取、清洗与可追溯 | 报告输出字段证据链、规则命中和 Harness 摘要 | 能回答“字段从哪里来、为什么影响结论” |
+| 难点场景攻克与技术创新 | Skill Pack + Validation Harness + Evaluation Harness 组合 | 从工具调用升级为可复用、可评测智能系统 |
+| Agent 任务规划与自动执行 | Skill Pack 定义执行步骤和必需输出，报告记录工具调用 | Agent 行为有契约，不靠临场 prompt |
+| MinerU 工具调用与异常恢复 | `recovery_policy.json` 明确 MinerU 失败、OCR、fallback 和文本输入策略 | MinerU 使用与降级路径可解释 |
+| 系统稳定性与工程可复现 | 内部 API 可输出 scorecard，测试覆盖运行时和评测入口 | 产品演示和回归测试可复现 |
+| 开源共享与产业生态价值 | Skill Pack 文件夹可复用，Recipe 文档可迁移到其他 CDM 场景 | 具备行业复用价值 |
 
 ## 本轮质量修正
 
 - 纯文本输入不再展示 MinerU 解析等级，因为该路径未经过 MinerU PDF 解析。
+- 后端运行环境补齐 `pdfminer.six`，MinerU/cdm-app 不可用时仍可从文本型 PDF 抽取原文。
+- LLM 返回 `primary_object`、`secondary_object`、`tca`、`miss_distance` 等别名时会归一到标准 CDM 字段。
 - 业务 PDF 样例不再夹带未验证 TLE，避免 SGP4 递推出现伪冲突。
-- SGP4 单独提供一致性参考 PDF，用于验证校验链路是否可执行。
+- SGP4 只在 TLE 充分时执行；缺 TLE 时明确跳过并保留解释。
 - 前端结果页收敛为“处置判读 / 校验与可信度 / 命中规则 / 降级说明”，移除重复的旧物理插件展示块。
+- 当前回归基线：后端 `61` 个 unittest 用例通过，前端 lint 和 build 通过。
 
-## 当前新增建议
+## 当前可调用入口
 
-- 将 Skill profile 管理做成后台配置页，允许业务人员调整阈值但保留版本记录。
-- 将 Harness 批量评测命令接入前端或 CLI，对测试样例集输出通过率、冲突率、跳过率和证据完整率。
-- 将 MinerU 解析质量进一步纳入 Harness，例如页数、表格抽取、文本覆盖率、字段来源质量。
-- 增加 `trust_level` 字段，综合字段完整性、规则命中、校验一致性和证据质量，输出 A/B/C 三档可采信等级。
+- `GET /internal/evaluation/harness`：返回 Skill Pack 摘要、评测权重和默认案例。
+- `POST /internal/evaluation/score`：输入 `case_id` 和报告 JSON，返回 scorecard 与 Markdown 评测报告。
+
+## 后续建议
+
+- 将 Skill Pack 管理做成后台配置页，允许业务人员调整阈值但保留版本记录。
+- 将 Evaluation Harness scorecard 接入前端驾驶舱。
+- 将 MinerU 页级质量、表格抽取质量和 OCR 置信度纳入 Evaluation Harness。
+- 为精密星历、雷达观测、光学观测各新增一个 Validation Harness check。
