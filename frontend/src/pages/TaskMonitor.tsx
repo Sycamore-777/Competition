@@ -53,7 +53,7 @@ export function TaskMonitor() {
   const [activeTaskId, setActiveTaskId] = useState(urlTaskId ?? "");
   const [loading, setLoading] = useState(false);
   const [approving, setApproving] = useState(false);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef<number>(0);
 
@@ -224,24 +224,26 @@ export function TaskMonitor() {
   const refreshTaskId = activeTaskId || task?.task_id || taskHistory[0]?.task_id || "";
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-5">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">状态监控</h1>
-        <p className="text-muted-foreground mt-1">实时跟踪任务执行进度</p>
+        <h1 className="display text-2xl font-medium leading-none">状态监控</h1>
+        <p className="mono-label mt-2">REAL-TIME · TASK · TELEMETRY</p>
       </div>
 
       {/* Search bar */}
       {!urlTaskId && (
-        <Card>
+        <Card className="panel">
           <CardContent className="pt-6">
-            <div className="flex gap-3">
+            <div className="flex gap-2">
+              <span className="flex items-center font-mono text-primary">›</span>
               <Input
-                placeholder="输入任务 ID 查询状态"
+                className="font-mono"
+                placeholder="输入任务 ID 查询状态…"
                 value={searchId}
                 onChange={(e) => setSearchId(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleSearch()}
               />
-              <Button onClick={handleSearch}>
+              <Button onClick={handleSearch} className="border border-primary/50">
                 <Search className="h-4 w-4 mr-2" />
                 查询
               </Button>
@@ -252,10 +254,10 @@ export function TaskMonitor() {
 
       {/* Task overview */}
       {task && (
-        <Card>
+        <Card className="panel">
           <CardHeader>
             <div className="flex items-center justify-between">
-              <CardTitle className="text-base">任务概览</CardTitle>
+              <CardTitle className="display text-lg">任务概览</CardTitle>
               <div className="flex gap-2">
                 <Button variant="outline" size="sm" onClick={handleManualRefresh}>
                   <RefreshCw className={`h-4 w-4 mr-1 ${loading ? "animate-spin" : ""}`} />
@@ -277,35 +279,36 @@ export function TaskMonitor() {
             </div>
           </CardHeader>
           <CardContent>
-            <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-              <div>
-                <p className="text-xs text-muted-foreground">任务 ID</p>
-                <p className="text-sm font-mono mt-1">{task.task_id}</p>
+            <div className="grid grid-cols-2 gap-px border border-border bg-border md:grid-cols-4">
+              <div className="bg-card p-3">
+                <p className="mono-label">任务 ID</p>
+                <p className="font-mono text-[13px] mt-1 text-primary">{task.task_id}</p>
               </div>
-              <div>
-                <p className="text-xs text-muted-foreground">任务类型</p>
-                <p className="text-sm mt-1">{typeLabel}</p>
+              <div className="bg-card p-3">
+                <p className="mono-label">任务类型</p>
+                <p className="font-mono text-[13px] mt-1">{typeLabel}</p>
               </div>
-              <div>
-                <p className="text-xs text-muted-foreground">提交时间</p>
-                <p className="text-sm mt-1">
+              <div className="bg-card p-3">
+                <p className="mono-label">提交时间</p>
+                <p className="font-mono text-[13px] mt-1">
                   {new Date(task.created_at).toLocaleString("zh-CN")}
                 </p>
               </div>
-              <div>
-                <p className="text-xs text-muted-foreground">当前状态</p>
-                <Badge
-                  className={`mt-1 ${statusConfig?.bgColor} ${statusConfig?.color} border-0`}
-                >
-                  {statusConfig?.label ?? task.status}
-                </Badge>
+              <div className="bg-card p-3">
+                <p className="mono-label">当前状态</p>
+                <div className="mt-2 flex items-center gap-2">
+                  <span className={`led ${statusConfig?.color ?? "text-muted-foreground"}`} />
+                  <span className={`font-mono text-[13px] font-semibold ${statusConfig?.color ?? ""}`}>
+                    {statusConfig?.label ?? task.status}
+                  </span>
+                </div>
               </div>
               {runningStep && (
-                <div>
-                  <p className="text-xs text-muted-foreground">正在执行</p>
-                  <p className="text-sm mt-1">
+                <div className="bg-card p-3 md:col-span-4">
+                  <p className="mono-label">正在执行</p>
+                  <p className="font-mono text-[13px] mt-1 text-primary">
                     {STEP_LABELS[runningStep[0]]}
-                    {runningSeconds != null ? `，已用 ${runningSeconds}s` : ""}
+                    {runningSeconds != null ? ` · ${runningSeconds}s` : ""}
                   </p>
                 </div>
               )}
@@ -327,32 +330,32 @@ export function TaskMonitor() {
       )}
 
       {agentState && (
-        <Card>
+        <Card className="panel">
           <CardHeader>
-            <CardTitle className="text-base">Agent 规划与工具调用</CardTitle>
+            <CardTitle className="display text-lg">Agent 规划与工具调用</CardTitle>
           </CardHeader>
           <CardContent className="space-y-5">
             {agentState.plan ? (
               <div className="space-y-3">
                 <div>
-                  <p className="text-xs text-muted-foreground">计划目标</p>
-                  <p className="text-sm mt-1">{agentState.plan.goal}</p>
+                  <p className="mono-label">计划目标</p>
+                  <p className="font-mono text-[13px] mt-1">{agentState.plan.goal}</p>
                 </div>
                 <div className="space-y-2">
                   {agentState.plan.steps.map((step, index) => (
                     <div
                       key={`${step.step_name}-${step.tool}`}
-                      className="flex items-start gap-3 rounded-md border p-3"
+                      className="flex items-start gap-3 border border-border bg-card p-3"
                     >
-                      <Badge variant="outline">{index + 1}</Badge>
+                      <span className="font-mono text-xs text-primary shrink-0">{String(index + 1).padStart(2, "0")}</span>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-medium">{step.step_name}</p>
-                          <Badge className="border-0 bg-primary/10 text-primary">
+                          <p className="font-mono text-sm font-medium">{step.step_name}</p>
+                          <Badge className="border border-primary/40 bg-primary/10 text-primary">
                             {step.tool}
                           </Badge>
                         </div>
-                        <p className="text-xs text-muted-foreground mt-1">
+                        <p className="mt-1 font-mono text-xs text-muted-foreground">
                           {step.description}
                         </p>
                       </div>
@@ -361,33 +364,33 @@ export function TaskMonitor() {
                 </div>
               </div>
             ) : (
-              <p className="text-sm text-muted-foreground">尚未生成 Agent 计划</p>
+              <p className="font-mono text-sm text-muted-foreground">尚未生成 Agent 计划</p>
             )}
 
             <Separator />
 
             <div className="space-y-2">
-              <p className="text-xs text-muted-foreground">Tool 调用轨迹</p>
+              <p className="mono-label">Tool 调用轨迹</p>
               {agentState.tool_calls.length > 0 ? (
-                <div className="rounded-md border overflow-hidden">
+                <div className="border border-border overflow-hidden">
                   <table className="w-full text-sm">
                     <thead className="bg-muted/50">
                       <tr>
-                        <th className="text-left p-2 font-medium">工具</th>
-                        <th className="text-left p-2 font-medium">步骤</th>
-                        <th className="text-left p-2 font-medium">状态</th>
-                        <th className="text-left p-2 font-medium">耗时</th>
+                        <th className="mono-label text-left p-2">工具</th>
+                        <th className="mono-label text-left p-2">步骤</th>
+                        <th className="mono-label text-left p-2">状态</th>
+                        <th className="mono-label text-left p-2">耗时</th>
                       </tr>
                     </thead>
                     <tbody>
                       {agentState.tool_calls.map((call) => (
-                        <tr key={call.tool_call_id} className="border-t">
-                          <td className="p-2 font-mono text-xs">{call.tool_name}</td>
-                          <td className="p-2">{call.step_name}</td>
+                        <tr key={call.tool_call_id} className="border-t border-border">
+                          <td className="p-2 font-mono text-xs text-primary">{call.tool_name}</td>
+                          <td className="p-2 font-mono text-xs">{call.step_name}</td>
                           <td className="p-2">
-                            <Badge variant="outline">{call.status}</Badge>
+                            <Badge variant="outline" className="font-mono">{call.status}</Badge>
                           </td>
-                          <td className="p-2 text-muted-foreground">
+                          <td className="p-2 font-mono text-xs text-muted-foreground">
                             {call.duration ?? "-"}s
                           </td>
                         </tr>
@@ -396,48 +399,48 @@ export function TaskMonitor() {
                   </table>
                 </div>
               ) : (
-                <p className="text-sm text-muted-foreground">暂无工具调用记录</p>
+                <p className="font-mono text-sm text-muted-foreground">暂无工具调用记录</p>
               )}
             </div>
 
             {agentState.manual_review && (
-              <div className="space-y-4 rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+              <div className="space-y-4 border border-l-2 border-l-primary border-border bg-primary/5 p-4 text-sm">
                 <div>
-                  <p className="font-medium">已进入人工复核</p>
-                  <p className="mt-1">{agentState.manual_review.reason}</p>
+                  <p className="font-semibold text-primary">已进入待补充状态</p>
+                  <p className="mt-1 font-mono text-[13px]">{agentState.manual_review.reason}</p>
                 </div>
 
-                <div className="grid gap-3 md:grid-cols-3">
-                  <div className="rounded-md bg-white/70 p-3">
-                    <p className="text-xs text-muted-foreground">文档解析</p>
-                    <p className="mt-1">
+                <div className="grid gap-px border border-border bg-border md:grid-cols-3">
+                  <div className="bg-card p-3">
+                    <p className="mono-label">文档解析</p>
+                    <p className="mt-1 font-mono text-xs">
                       {String(artifactByType.parsed_document?.summary?.source ?? "未知来源")}
                       {" · "}
                       {String(artifactByType.parsed_document?.summary?.parse_status ?? "未知状态")}
                     </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
+                    <p className="mt-1 font-mono text-xs text-muted-foreground">
                       字段数 {String(artifactByType.parsed_document?.summary?.field_count ?? "-")}
                     </p>
                   </div>
-                  <div className="rounded-md bg-white/70 p-3">
-                    <p className="text-xs text-muted-foreground">字段抽取</p>
-                    <p className="mt-1">
+                  <div className="bg-card p-3">
+                    <p className="mono-label">字段抽取</p>
+                    <p className="mt-1 font-mono text-xs">
                       {String(artifactByType.extracted_fields?.summary?.field_count ?? "-")} 个字段
                     </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
+                    <p className="mt-1 font-mono text-xs text-muted-foreground">
                       置信度 {String(artifactByType.extracted_fields?.summary?.overall_confidence ?? "-")}
                     </p>
                   </div>
-                  <div className="rounded-md bg-white/70 p-3">
-                    <p className="text-xs text-muted-foreground">处置建议</p>
-                    <p className="mt-1">
+                  <div className="bg-card p-3">
+                    <p className="mono-label">处置建议</p>
+                    <p className="mt-1 font-mono text-xs">
                       {String(
                         reviewDetail.recommendation_type ??
                           artifactByType.action_recommendation?.summary?.recommendation_type ??
                           "-",
                       )}
                     </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
+                    <p className="mt-1 font-mono text-xs text-muted-foreground">
                       置信度{" "}
                       {String(
                         reviewDetail.confidence ??
@@ -449,36 +452,36 @@ export function TaskMonitor() {
                 </div>
 
                 <div>
-                  <p className="font-medium">建议复核项</p>
+                  <p className="mono-label mb-1">建议复核项</p>
                   {validationErrors.length > 0 ? (
-                    <div className="mt-2 rounded-md border bg-white/80">
+                    <div className="mt-2 border border-border bg-background">
                       <table className="w-full text-xs">
                         <thead>
-                          <tr className="border-b text-muted-foreground">
-                            <th className="p-2 text-left font-medium">字段</th>
-                            <th className="p-2 text-left font-medium">错误码</th>
-                            <th className="p-2 text-left font-medium">说明</th>
+                          <tr className="border-b border-border text-muted-foreground">
+                            <th className="mono-label p-2 text-left">字段</th>
+                            <th className="mono-label p-2 text-left">错误码</th>
+                            <th className="mono-label p-2 text-left">说明</th>
                           </tr>
                         </thead>
                         <tbody>
                           {validationErrors.map((error, index) => (
-                            <tr key={index} className="border-b last:border-0">
+                            <tr key={index} className="border-b border-border last:border-0">
                               <td className="p-2 font-mono">{String(error.field ?? "-")}</td>
-                              <td className="p-2">{String(error.error_code ?? "-")}</td>
-                              <td className="p-2">{String(error.msg ?? "校验未通过")}</td>
+                              <td className="p-2 font-mono">{String(error.error_code ?? "-")}</td>
+                              <td className="p-2 font-mono">{String(error.msg ?? "校验未通过")}</td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
                   ) : reviewFocus.length > 0 ? (
-                    <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">
+                    <ul className="mt-2 list-disc space-y-1 pl-5 font-mono text-xs">
                       {reviewFocus.map((item) => (
                         <li key={item}>{item}</li>
                       ))}
                     </ul>
                   ) : (
-                    <p className="mt-2 text-xs text-muted-foreground">
+                    <p className="mt-2 font-mono text-xs text-muted-foreground">
                       请核对字段抽取结果、CDM 合法性校验和处置建议是否可采纳。
                     </p>
                   )}
@@ -486,27 +489,27 @@ export function TaskMonitor() {
 
                 {cdmFields.length > 0 && (
                   <div>
-                    <p className="font-medium">原始 CDM 字段</p>
-                    <div className="mt-2 max-h-72 overflow-auto rounded-md border bg-white/80">
+                    <p className="mono-label mb-1">原始 CDM 字段</p>
+                    <div className="mt-2 max-h-72 overflow-auto border border-border bg-background">
                       <table className="w-full text-xs">
-                        <thead className="sticky top-0 bg-white">
-                          <tr className="border-b text-muted-foreground">
-                            <th className="w-52 p-2 text-left font-medium">字段</th>
-                            <th className="p-2 text-left font-medium">值</th>
+                        <thead className="sticky top-0 bg-card">
+                          <tr className="border-b border-border text-muted-foreground">
+                            <th className="mono-label w-52 p-2 text-left">字段</th>
+                            <th className="mono-label p-2 text-left">值</th>
                           </tr>
                         </thead>
                         <tbody>
                           {cdmFields.map(([key, value]) => (
                             <tr
                               key={key}
-                              className={`border-b last:border-0 ${
-                                invalidCdmFields.has(key) ? "bg-amber-100" : ""
+                              className={`border-b border-border last:border-0 ${
+                                invalidCdmFields.has(key) ? "border-l-2 border-l-destructive bg-destructive/10" : ""
                               }`}
                             >
                               <td className="p-2 font-mono text-[11px]">
                                 {key}
                                 {invalidCdmFields.has(key) && (
-                                  <Badge variant="outline" className="ml-2 bg-white text-[10px]">
+                                  <Badge variant="outline" className="ml-2 text-[10px] text-destructive">
                                     待核查
                                   </Badge>
                                 )}
@@ -524,7 +527,7 @@ export function TaskMonitor() {
                   </div>
                 )}
 
-                <p className="text-xs text-muted-foreground">
+                <p className="font-mono text-xs text-muted-foreground">
                   复核时优先看：CDM 字段格式/取值是否正确，抽取字段是否来自原文，处置建议是否与风险阈值和物理插件结果一致。
                 </p>
 
@@ -542,19 +545,19 @@ export function TaskMonitor() {
 
       {/* History table */}
       {taskHistory.length > 0 && (
-        <Card>
+        <Card className="panel">
           <CardHeader>
-            <CardTitle className="text-base">历史任务</CardTitle>
+            <CardTitle className="display text-lg">历史任务</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="rounded-lg border overflow-hidden">
+            <div className="border border-border overflow-hidden">
               <table className="w-full text-sm">
                 <thead className="bg-muted/50">
                   <tr>
-                    <th className="text-left p-3 font-medium">任务 ID</th>
-                    <th className="text-left p-3 font-medium">类型</th>
-                    <th className="text-left p-3 font-medium">状态</th>
-                    <th className="text-left p-3 font-medium">时间</th>
+                    <th className="mono-label text-left p-3">任务 ID</th>
+                    <th className="mono-label text-left p-3">类型</th>
+                    <th className="mono-label text-left p-3">状态</th>
+                    <th className="mono-label text-left p-3">时间</th>
                     <th className="p-3"></th>
                   </tr>
                 </thead>
@@ -564,23 +567,24 @@ export function TaskMonitor() {
                     return (
                       <tr
                         key={t.task_id}
-                        className="border-t hover:bg-accent/50 cursor-pointer transition-colors"
+                        className="border-t border-border hover:bg-secondary/40 cursor-pointer transition-colors"
                         onClick={() => {
                           setActiveTaskId(t.task_id);
                           navigate(`/monitor/${t.task_id}`);
                         }}
                       >
-                        <td className="p-3 font-mono text-xs">{t.task_id.slice(0, 8)}...</td>
-                        <td className="p-3">
+                        <td className="p-3 font-mono text-xs text-primary">{t.task_id.slice(0, 8)}...</td>
+                        <td className="p-3 font-mono text-xs">
                           {TASK_TYPE_OPTIONS.find((o) => o.value === t.task_type)?.label ??
                             t.task_type}
                         </td>
                         <td className="p-3">
-                          <Badge className={`${sc.bgColor} ${sc.color} border-0`}>
-                            {sc.label}
-                          </Badge>
+                          <div className={`flex items-center gap-2 ${sc.color}`}>
+                            <span className={`led ${sc.color}`} />
+                            <span className="font-mono text-xs font-semibold">{sc.label}</span>
+                          </div>
                         </td>
-                        <td className="p-3 text-muted-foreground">
+                        <td className="p-3 font-mono text-xs text-muted-foreground">
                           {new Date(t.created_at).toLocaleString("zh-CN")}
                         </td>
                         <td className="p-3">

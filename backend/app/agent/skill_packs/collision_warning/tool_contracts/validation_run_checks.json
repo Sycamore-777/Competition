@@ -1,0 +1,14 @@
+{
+  "tool_id": "validation.run_checks",
+  "purpose": "统一执行 Skill Pack 配置的 CDM schema、SGP4 和未来扩展校验。",
+  "input_schema": {
+    "cdm_clean": "标准化 CDM 字段",
+    "fields": "带证据的抽取字段",
+    "checks": "profile.json 中 validation_harness.checks"
+  },
+  "output_schema": {
+    "runs": "每个 check 的 check_id、status、message、output",
+    "summary": "overall_status、executed_checks、total_checks、conflict_checks"
+  },
+  "failure_policy": "orbit_validation_conflict"
+}

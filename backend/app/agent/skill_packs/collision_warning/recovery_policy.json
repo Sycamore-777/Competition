@@ -1,0 +1,32 @@
+{
+  "mineru_unavailable": {
+    "action": "degrade_parser",
+    "steps": [
+      "try_magic_pdf_text",
+      "try_magic_pdf_ocr",
+      "try_pdfminer_text_fallback",
+      "try_local_parser_fallback"
+    ],
+    "report_field": "mineru_quality.recovery_summary"
+  },
+  "text_input": {
+    "action": "skip_pdf_quality_grade",
+    "reason": "纯文本输入没有经过 MinerU PDF 版式解析，不展示 MinerU PDF 等级。"
+  },
+  "missing_fields": {
+    "action": "data_insufficient",
+    "required_fields": [
+      "primary_object_name",
+      "secondary_object_name",
+      "tca_utc",
+      "miss_distance_m",
+      "collision_probability"
+    ],
+    "report_field": "summary.missing_info"
+  },
+  "orbit_validation_conflict": {
+    "action": "data_conflict_review",
+    "rule_id": "R-PHY-001",
+    "reason": "校验 Harness 中任一轨道一致性 check 与 CDM 结论冲突时，处置建议降级为数据冲突。"
+  }
+}

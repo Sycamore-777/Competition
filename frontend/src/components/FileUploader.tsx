@@ -50,10 +50,10 @@ export function FileUploader({ files, onChange, disabled }: FileUploaderProps) {
   return (
     <div className="space-y-3">
       <div
-        className={`border-2 border-dashed rounded-lg p-8 text-center transition-colors ${
+        className={`flex min-h-[260px] flex-col items-center justify-center rounded-lg border border-dashed p-8 text-center transition-colors ${
           dragActive
-            ? "border-primary bg-primary/5"
-            : "border-muted-foreground/25 hover:border-primary/50"
+            ? "border-primary bg-primary/10"
+            : "border-border/80 bg-background/40 hover:border-primary/60"
         } ${disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
         onDragOver={(e) => {
           e.preventDefault();
@@ -67,9 +67,11 @@ export function FileUploader({ files, onChange, disabled }: FileUploaderProps) {
         }}
         onClick={() => !disabled && inputRef.current?.click()}
       >
-        <Upload className="mx-auto h-10 w-10 text-muted-foreground/50" />
-        <p className="mt-2 text-sm text-muted-foreground">
-          拖拽文件到此处，或<span className="text-primary font-medium">点击上传</span>
+        <div className="flex h-12 w-12 items-center justify-center rounded-md border border-border/70 bg-background/70">
+          <Upload className="h-6 w-6 text-primary" />
+        </div>
+        <p className="mt-4 text-sm text-muted-foreground">
+          拖拽文件到此处，或<span className="font-medium text-primary">点击上传</span>
         </p>
         <p className="mt-1 text-xs text-muted-foreground/70">
           支持 PDF / Word / HTML / JSON，单个文件不超过 {MAX_SIZE_MB}MB
@@ -93,7 +95,7 @@ export function FileUploader({ files, onChange, disabled }: FileUploaderProps) {
           {files.map((file, idx) => (
             <div
               key={`${file.name}-${idx}`}
-              className="flex items-center gap-3 rounded-lg border bg-card p-3"
+              className="flex items-center gap-3 rounded-md border border-border/70 bg-background/60 p-3"
             >
               <FileText className="h-5 w-5 text-muted-foreground shrink-0" />
               <div className="flex-1 min-w-0">
@@ -103,7 +105,7 @@ export function FileUploader({ files, onChange, disabled }: FileUploaderProps) {
                 </p>
               </div>
               <Button
-                variant="ghost"
+                variant="outline"
                 size="icon"
                 className="h-8 w-8 shrink-0"
                 onClick={(e) => {

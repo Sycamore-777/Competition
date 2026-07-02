@@ -1,0 +1,19 @@
+{
+  "tool_id": "mineru.parse_pdf",
+  "purpose": "将复杂版式 CDM PDF 转换为可抽取文本和结构化字段。",
+  "input_schema": {
+    "files": "PDF 文件列表",
+    "options": {
+      "keep_layout": true,
+      "extract_tables": true,
+      "extract_images": false
+    }
+  },
+  "output_schema": {
+    "cdm_clean": "标准化 CDM 字段字典",
+    "extractor_source": "MinerU API、magic-pdf 或 fallback 来源",
+    "pages": "页数",
+    "warnings": "解析警告"
+  },
+  "failure_policy": "mineru_unavailable"
+}

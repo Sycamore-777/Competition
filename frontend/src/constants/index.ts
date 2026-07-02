@@ -19,6 +19,8 @@ export const STEP_ORDER: StepName[] = [
   "field_extraction",
   "action_advisory",
   "report_generation",
+  "result_generation",
+  "manual_review",
   "finalization",
 ];
 
@@ -33,14 +35,14 @@ export const STATUS_CONFIG: Record<
   TaskStatus,
   { label: string; color: string; bgColor: string }
 > = {
-  pending: { label: "待执行", color: "text-blue-700", bgColor: "bg-blue-100" },
-  running: { label: "执行中", color: "text-orange-700", bgColor: "bg-orange-100" },
-  completed: { label: "已完成", color: "text-green-700", bgColor: "bg-green-100" },
-  failed: { label: "失败", color: "text-red-700", bgColor: "bg-red-100" },
+  pending: { label: "待执行", color: "text-chart-5", bgColor: "bg-chart-5/15" },
+  running: { label: "执行中", color: "text-primary", bgColor: "bg-primary/15" },
+  completed: { label: "已完成", color: "text-accent", bgColor: "bg-accent/15" },
+  failed: { label: "失败", color: "text-destructive", bgColor: "bg-destructive/15" },
   manual_review: {
-    label: "人工复核",
-    color: "text-purple-700",
-    bgColor: "bg-purple-100",
+    label: "待补充",
+    color: "text-primary",
+    bgColor: "bg-primary/15",
   },
 };
 
@@ -48,10 +50,12 @@ export const RECOMMENDATION_CONFIG: Record<
   string,
   { label: string; color: string; bgColor: string }
 > = {
-  continue_observe: { label: "继续观测", color: "text-blue-700", bgColor: "bg-blue-100" },
-  orbit_maintain: { label: "轨道维持", color: "text-yellow-700", bgColor: "bg-yellow-100" },
-  immediate_evade: { label: "立即规避", color: "text-red-700", bgColor: "bg-red-100" },
-  manual_review: { label: "人工复核", color: "text-orange-700", bgColor: "bg-orange-100" },
+  continue_observe: { label: "继续观测", color: "text-chart-5", bgColor: "bg-chart-5/15" },
+  orbit_maintain: { label: "轨道维持", color: "text-primary", bgColor: "bg-primary/15" },
+  immediate_evade: { label: "立即规避", color: "text-destructive", bgColor: "bg-destructive/15" },
+  manual_review: { label: "待补充", color: "text-primary", bgColor: "bg-primary/15" },
+  data_conflict_review: { label: "数据冲突", color: "text-destructive", bgColor: "bg-destructive/15" },
+  data_insufficient: { label: "数据不足", color: "text-muted-foreground", bgColor: "bg-muted" },
 };
 
 export const POLLING_INTERVAL = 3000;

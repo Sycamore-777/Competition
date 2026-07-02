@@ -1,0 +1,17 @@
+{
+  "case_id": "text-missing-fields-cdm",
+  "title": "文本输入字段缺失样例",
+  "input_mode": "text",
+  "expected_outputs": {
+    "required_fields": [
+      "目标标识",
+      "碰撞对象",
+      "最近接近时间"
+    ],
+    "recommendation_type": "data_insufficient",
+    "rules": [],
+    "harness_checks": [
+      "cdm_schema"
+    ]
+  }
+}

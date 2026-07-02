@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -36,7 +35,7 @@ class AgentPlanner:
         generated = self._try_llm_plan(task_context)
         elapsed = round(time.time() - started, 2)
         if not generated:
-            if settings.LLM_PLAN_REQUIRED:
+            if settings.AGENT_PLAN_REQUIRED:
                 raise RuntimeError("LLM plan is required but generation failed")
             generated = {
                 "goal": "完成碰撞预警文档解析并生成处置建议",
@@ -53,14 +52,22 @@ class AgentPlanner:
             generated.setdefault("planner_source", "llm")
             logger.info(
                 "[agent] planner source=llm model={} elapsed={}s",
-                settings.LLM_MODEL,
+                settings.OPENAI_MODEL,
                 elapsed,
             )
 
         steps = []
+        seen_tools: set[str] = set()
         for index, step in enumerate(generated.get("steps", []), start=1):
             normalized = self._normalize_step(step, index)
             if normalized and normalized.get("tool") in ALLOWED_TOOLS:
+                tool = normalized["tool"]
+                # 去重: get_task_context 已在规划前预加载, 不再作为 plan step 执行
+                if tool == "get_task_context":
+                    continue
+                if tool in seen_tools:
+                    continue
+                seen_tools.add(tool)
                 steps.append(AgentPlanStep(**normalized))
         if not steps:
             steps = [AgentPlanStep(**step) for step in DEFAULT_PLAN_STEPS]
@@ -71,7 +78,7 @@ class AgentPlanner:
 
         return AgentPlanPayload(
             plan_id=f"plan_{uuid4().hex[:12]}",
-            model=settings.LLM_MODEL or "fixed-plan",
+            model=settings.OPENAI_MODEL or "fixed-plan",
             goal=generated.get("goal") or "完成碰撞预警文档解析并生成处置建议",
             steps=steps,
             raw_plan=generated,
@@ -80,53 +87,21 @@ class AgentPlanner:
         )
 
     def _try_llm_plan(self, task_context: dict[str, Any]) -> dict[str, Any] | None:
-        api_key = os.getenv(settings.LLM_API_KEY_ENV) or getattr(settings, settings.LLM_API_KEY_ENV, None)
-        if not api_key or not settings.LLM_MODEL:
+        api_key = settings.OPENAI_API_KEY
+        if not api_key or not settings.OPENAI_MODEL:
             return None
 
         try:
-            if settings.LLM_API_STYLE == "chat_completions":
-                return self._chat_completions_plan(task_context, api_key)
-            return self._responses_plan(task_context, api_key)
+            return self._chat_completions_plan(task_context, api_key)
         except Exception as exc:
             logger.warning("[agent] LLM plan failed, fallback to fixed plan: {}", exc)
-            return None
-
-    def _responses_plan(self, task_context: dict[str, Any], api_key: str) -> dict[str, Any] | None:
-        try:
-            from openai import OpenAI
-
-            client = OpenAI(base_url=settings.LLM_BASE_URL, api_key=api_key)
-            response = client.responses.create(
-                model=settings.LLM_MODEL,
-                input=[
-                    {"role": "system", "content": [{"type": "input_text", "text": SYSTEM_PROMPT}]},
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "input_text",
-                                "text": f"{PLAN_USER_PROMPT}\n任务上下文：{json.dumps(task_context, ensure_ascii=False)}",
-                            }
-                        ],
-                    },
-                ],
-            )
-            text = getattr(response, "output_text", "") or ""
-            parsed = self._parse_json_text(text)
-            if parsed is not None:
-                parsed["llm_usage"] = _usage_to_dict(getattr(response, "usage", None))
-                parsed["llm_model"] = getattr(response, "model", None) or settings.LLM_MODEL
-            return parsed
-        except ImportError:
-            logger.warning("[agent] openai package is not installed; fallback to fixed plan")
             return None
 
     def _chat_completions_plan(self, task_context: dict[str, Any], api_key: str) -> dict[str, Any] | None:
         import httpx
 
         payload: dict[str, Any] = {
-            "model": settings.LLM_MODEL,
+            "model": settings.OPENAI_MODEL,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {
@@ -135,19 +110,19 @@ class AgentPlanner:
                 },
             ],
             "temperature": 0.1,
-            "max_tokens": settings.LLM_MAX_TOKENS,
+            "max_tokens": settings.OPENAI_MAX_TOKENS,
             "stream": False,
             "response_format": {"type": "json_object"},
         }
-        if settings.LLM_REASONING_EFFORT:
-            payload["reasoning_effort"] = settings.LLM_REASONING_EFFORT
+        if settings.OPENAI_REASONING_EFFORT:
+            payload["reasoning_effort"] = settings.OPENAI_REASONING_EFFORT
 
-        url = f"{settings.LLM_BASE_URL.rstrip('/')}/chat/completions"
+        url = f"{settings.OPENAI_BASE_URL.rstrip('/')}/chat/completions"
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
-        with httpx.Client(timeout=settings.LLM_TIMEOUT_SECONDS) as client:
+        with httpx.Client(timeout=settings.OPENAI_TIMEOUT_SECONDS) as client:
             response = client.post(url, headers=headers, json=payload)
             response.raise_for_status()
             data = response.json()
@@ -159,7 +134,7 @@ class AgentPlanner:
         parsed = self._parse_json_text(message.get("content") or "")
         if parsed is not None:
             parsed["llm_usage"] = _usage_to_dict(data.get("usage") or {})
-            parsed["llm_model"] = data.get("model") or settings.LLM_MODEL
+            parsed["llm_model"] = data.get("model") or settings.OPENAI_MODEL
         return parsed
 
     def _parse_json_text(self, text: str) -> dict[str, Any] | None:

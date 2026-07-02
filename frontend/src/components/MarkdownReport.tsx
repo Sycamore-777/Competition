@@ -80,24 +80,25 @@ export function MarkdownReport({ markdown }: MarkdownReportProps) {
       {blocks.map((block, index) => {
         if (block.type === "heading" && block.level === 2) {
           return (
-            <h2 key={index} className="text-xl font-semibold tracking-tight">
+            <h2 key={index} className="text-xl font-semibold text-foreground">
               {block.text}
             </h2>
           );
         }
         if (block.type === "heading") {
           return (
-            <h3 key={index} className="border-b pb-1 text-base font-semibold">
+            <h3 key={index} className="rounded-md bg-muted/60 px-3 py-2 text-base font-semibold">
               {block.text}
             </h3>
           );
         }
         if (block.type === "list") {
           return (
-            <ul key={index} className="space-y-1 pl-5">
+            <ul key={index} className="space-y-2">
               {block.items.map((item, itemIndex) => (
-                <li key={itemIndex} className="list-disc text-muted-foreground">
-                  {item}
+                <li key={itemIndex} className="rounded-md border bg-background/70 px-3 py-2 text-muted-foreground">
+                  <span className="text-foreground">{item.split(":")[0]}</span>
+                  {item.includes(":") ? `:${item.split(":").slice(1).join(":")}` : ""}
                 </li>
               ))}
             </ul>
@@ -107,7 +108,7 @@ export function MarkdownReport({ markdown }: MarkdownReportProps) {
           return (
             <pre
               key={index}
-              className="max-h-96 overflow-auto rounded-md border bg-muted p-3 text-xs leading-6"
+              className="max-h-96 overflow-auto rounded-md border bg-muted/70 p-4 text-xs leading-6"
             >
               {block.text}
             </pre>

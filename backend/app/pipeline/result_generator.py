@@ -33,7 +33,7 @@ class ResultGeneratorStep(PipelineStep):
         report_dir = settings.DATA_DIR / "report"
         report_dir.mkdir(parents=True, exist_ok=True)
         report_path = report_dir / f"{task_id}.json"
-        report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2))
+        report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
         context["evidence_map"] = evidence_map
         context["report_summary"] = summary

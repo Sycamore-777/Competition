@@ -1,0 +1,23 @@
+{
+  "case_id": "pdf-high-risk-cdm",
+  "title": "高风险 CDM PDF 样例",
+  "input_mode": "pdf",
+  "expected_outputs": {
+    "required_fields": [
+      "目标标识",
+      "碰撞对象",
+      "最近接近时间",
+      "最小距离",
+      "碰撞概率"
+    ],
+    "recommendation_type": "orbit_maintain",
+    "rules": [
+      "R-002",
+      "R-004"
+    ],
+    "harness_checks": [
+      "cdm_schema",
+      "sgp4_physics"
+    ]
+  }
+}

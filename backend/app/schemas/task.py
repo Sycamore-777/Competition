@@ -63,6 +63,21 @@ class ActionRecommendation(BaseModel):
     reasoning: str
     matched_rules: list[MatchedRule]
     multi_agent_eval: MultiAgentEval | None = None
+    skill_pack: dict[str, Any] | None = None
+    skill_profile: dict[str, Any] | None = None
+    validation_harness: dict[str, Any] | None = None
+    mineru_quality: dict[str, Any] | None = None
+    plugin_status: str | None = None
+    plugin_status_label: str | None = None
+    plugin_error: str | None = None
+    plugin_analysis_report: str | None = None
+    plugin_physics_check: dict[str, Any] | None = None
+    plugin_final_suggestion: str | None = None
+    plugin_commander_summary: str | None = None
+    plugin_llm_usage: list[dict[str, Any]] | None = None
+    plugin_llm_error: str | None = None
+    manual_review_required: bool = False
+    manual_review_reason: str | None = None
 
 
 class EvidenceItem(BaseModel):
@@ -70,6 +85,8 @@ class EvidenceItem(BaseModel):
     source: str
     page: int
     paragraph: int
+    text: str | None = None
+    confidence: float | None = None
 
 
 class ExtractedField(BaseModel):

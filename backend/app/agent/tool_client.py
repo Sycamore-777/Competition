@@ -21,7 +21,7 @@ class ToolClient:
         url = f"{self.base_url}{path}"
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.post(url, json=envelope)
+                response = await client.post(url, json=envelope, headers={"X-API-Key": settings.API_KEY})
                 response.raise_for_status()
                 data = response.json()
         except Exception as exc:

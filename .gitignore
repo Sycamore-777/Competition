@@ -5,7 +5,13 @@ __pycache__/
 .env
 data/
 logs/
+output/
+tmp/
 .venv/
+.pytest_cache/
+.agents/
+.codex/
+*.log
 .DS_Store
 *.sqlite
 *.db

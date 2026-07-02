@@ -122,6 +122,21 @@ export interface ActionRecommendation {
   reasoning: string;
   matched_rules: MatchedRule[];
   multi_agent_eval: MultiAgentEval | null;
+  skill_pack?: Record<string, unknown> | null;
+  skill_profile?: Record<string, unknown> | null;
+  validation_harness?: Record<string, unknown> | null;
+  mineru_quality?: Record<string, unknown> | null;
+  plugin_status?: string | null;
+  plugin_status_label?: string | null;
+  plugin_error?: string | null;
+  plugin_analysis_report?: string | null;
+  plugin_physics_check?: Record<string, unknown> | null;
+  plugin_final_suggestion?: string | null;
+  plugin_commander_summary?: string | null;
+  plugin_llm_usage?: Array<Record<string, unknown>> | null;
+  plugin_llm_error?: string | null;
+  manual_review_required?: boolean;
+  manual_review_reason?: string | null;
 }
 
 export interface EvidenceItem {
@@ -129,6 +144,16 @@ export interface EvidenceItem {
   source: string;
   page: number;
   paragraph: number;
+  text?: string | null;
+  confidence?: number | null;
+}
+
+export interface MissingInfoWarning {
+  type: "missing_fields" | "low_confidence";
+  fields?: string[];
+  reason?: string;
+  confidence?: number;
+  hint?: string;
 }
 
 export interface TaskResult {
@@ -144,6 +169,10 @@ export interface TaskResult {
     confidence: number;
     total_time_seconds: number;
     generated_at: string;
+    missing_info?: {
+      warnings: MissingInfoWarning[];
+    } | null;
+    has_missing?: boolean;
   };
   report_markdown: string | null;
   agent_trace_summary: {

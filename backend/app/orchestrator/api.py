@@ -39,7 +39,7 @@ app = FastAPI(title="Collision Warning Orchestrator (MVP)", version="0.1.0", lif
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -198,7 +198,7 @@ async def _stream_agent_state(task_id: str, request: Request) -> AsyncIterator[d
 
     yield {
         "event": "agent_started",
-        "data": json.dumps({"task_id": task_id, "model": settings.LLM_MODEL or "fixed-plan"}, ensure_ascii=False),
+        "data": json.dumps({"task_id": task_id, "model": settings.OPENAI_MODEL or "fixed-plan"}, ensure_ascii=False),
     }
 
     while True:
